@@ -1,6 +1,7 @@
 import React, { useRef, useEffect } from 'react';
 import { Loader2, ArrowRight, FileText, CheckCircle, ArrowLeft } from 'lucide-react';
 import { EditorProps } from '../types';
+import ExportButtons from './ExportButtons';
 
 const Editor: React.FC<EditorProps> = ({
   title,
@@ -59,23 +60,35 @@ const Editor: React.FC<EditorProps> = ({
              {translations.back}
            </button>
           )}
-          <button
-            onClick={onConfirm}
-            disabled={isLoading || (!value.trim() && !isMarkdown)} // value might be empty string in contentEditable init
-            className="px-6 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm hover:shadow flex items-center gap-2 font-medium min-w-[140px] justify-center"
-          >
-            {isLoading ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                {displayLoadingText}
-              </>
-            ) : (
-              <>
-                {confirmLabel}
-                {isMarkdown ? <CheckCircle className="w-4 h-4" /> : <ArrowRight className="w-4 h-4" />}
-              </>
-            )}
-          </button>
+          {/* 如果是会议纪要模式（isMarkdown=true），显示导出按钮组 */}
+          {isMarkdown ? (
+            <ExportButtons
+              targetRef={contentEditableRef}
+              translations={{
+                exportWord: translations.exportWord,
+                exportPdf: translations.exportPdf,
+                exportGenerating: translations.exportGenerating,
+              }}
+            />
+          ) : (
+            <button
+              onClick={onConfirm}
+              disabled={isLoading || !value.trim()}
+              className="px-6 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm hover:shadow flex items-center gap-2 font-medium min-w-[140px] justify-center"
+            >
+              {isLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  {displayLoadingText}
+                </>
+              ) : (
+                <>
+                  {confirmLabel}
+                  <ArrowRight className="w-4 h-4" />
+                </>
+              )}
+            </button>
+          )}
         </div>
       </div>
 
@@ -91,11 +104,25 @@ const Editor: React.FC<EditorProps> = ({
          <div className="flex-1 overflow-y-auto">
             {isMarkdown ? (
               // WYSIWYG Editor (ContentEditable) for Minutes
+              // 使用 Tailwind Typography 插件美化样式，保持可编辑功能
               <div 
                 ref={contentEditableRef}
                 contentEditable
                 onInput={handleContentChange}
-                className="w-full h-full p-8 outline-none prose prose-slate prose-lg max-w-none text-gray-900 prose-headings:text-black prose-p:text-gray-900 prose-li:text-gray-900 prose-strong:text-black cursor-text"
+                className="w-full h-full p-8 outline-none prose prose-slate prose-lg max-w-none 
+                  prose-headings:font-bold prose-headings:text-slate-900
+                  prose-h1:text-3xl prose-h1:mt-8 prose-h1:mb-4 prose-h1:border-b prose-h1:border-slate-200 prose-h1:pb-2
+                  prose-h2:text-2xl prose-h2:mt-6 prose-h2:mb-3 prose-h2:text-slate-800
+                  prose-h3:text-xl prose-h3:mt-4 prose-h3:mb-2 prose-h3:text-slate-800
+                  prose-p:text-slate-700 prose-p:leading-7 prose-p:my-4
+                  prose-ul:my-4 prose-ol:my-4
+                  prose-li:my-2 prose-li:text-slate-700
+                  prose-strong:text-slate-900 prose-strong:font-semibold
+                  prose-table:w-full prose-table:border-collapse prose-table:my-4
+                  prose-th:bg-slate-100 prose-th:font-semibold prose-th:border prose-th:border-slate-300 prose-th:px-4 prose-th:py-2
+                  prose-td:border prose-td:border-slate-300 prose-td:px-4 prose-td:py-2
+                  prose-a:text-indigo-600 prose-a:no-underline hover:prose-a:underline
+                  cursor-text focus:outline-none"
                 style={{ minHeight: '100%' }}
               />
             ) : (

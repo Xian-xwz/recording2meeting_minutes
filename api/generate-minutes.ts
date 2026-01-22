@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import OpenAI from 'openai';
-import { PROMPTS } from '../constants';
+import { PROMPTS } from '../constants.js';
+import { getDashScopeApiKey } from './utils.js';
 
 /**
  * 生成会议纪要 API
@@ -27,10 +28,7 @@ export default async function handler(
   }
 
   try {
-    const apiKey = process.env.DASHSCOPE_API_KEY;
-    if (!apiKey) {
-      return res.status(500).json({ error: 'DASHSCOPE_API_KEY 未配置' });
-    }
+    const apiKey = getDashScopeApiKey();
 
     const { transcript, language } = req.body;
 
@@ -40,6 +38,14 @@ export default async function handler(
 
     // 获取对应语言的 prompt
     const prompts = PROMPTS[language as keyof typeof PROMPTS] || PROMPTS['zh-CN'];
+
+    // 调试：打印发送给模型的提示词
+    console.log('=== 会议纪要生成提示词 ===');
+    console.log('System Prompt:', prompts.minutesSystem);
+    console.log('User Prompt (前100字符):', (prompts.minutesUser + transcript).substring(0, 100) + '...');
+    console.log('Transcript 长度:', transcript.length);
+    console.log('完整 User Prompt 长度:', (prompts.minutesUser + transcript).length);
+    console.log('========================');
 
     // 创建 OpenAI 客户端（使用 DashScope 的兼容接口）
     const client = new OpenAI({

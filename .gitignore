@@ -11,6 +11,9 @@ node_modules
 dist
 dist-ssr
 *.local
+.env
+.env.local
+.next
 
 # Editor directories and files
 .vscode/*
@@ -22,3 +25,15 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+.vercel
+.env*.local
+
+# 测试文件（保留在本地，但不提交到 git）
+*.mp4
+*.mp3
+*.m4a
+*.wav
+*.avi
+*.mov
+*.mkv

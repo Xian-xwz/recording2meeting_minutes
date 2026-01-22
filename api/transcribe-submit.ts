@@ -1,4 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { getDashScopeApiKey } from './utils.js';
 
 // DashScope ASR 异步转录 API
 const DASHSCOPE_ASYNC_API_URL = "https://dashscope.aliyuncs.com/api/v1/services/audio/asr/transcription";
@@ -33,10 +34,7 @@ export default async function handler(
   }
 
   try {
-    const apiKey = process.env.DASHSCOPE_API_KEY;
-    if (!apiKey) {
-      return res.status(500).json({ error: 'DASHSCOPE_API_KEY 未配置' });
-    }
+    const apiKey = getDashScopeApiKey();
 
     const { file_url, language } = req.body;
 
@@ -47,29 +45,46 @@ export default async function handler(
     const langCode = getLanguageCode(language || 'zh-CN');
 
     // 调用 DashScope 异步转录 API
-    // 注意: 不需要 X-DashScope-Async header，此端点设计即为异步
+    // 依据: 官方文档 - Paraformer-v2 支持说话人分离
+    // 注意: 必须添加 X-DashScope-Async header
+    const requestBody = {
+      model: 'paraformer-v2', // 支持说话人分离的长音频异步模型（支持最长12小时）
+      input: {
+        file_urls: [file_url] // Paraformer 使用 file_urls（复数）
+      },
+      parameters: {
+        channel_id: [0], // 指定音轨索引（默认第一个音轨）
+        // 重要：说话人分离功能仅适用于单声道音频，多声道音频不支持
+        // 如果音频是多声道的，即使设置 diarization_enabled: true 也不会生效
+        diarization_enabled: true, // 启用自动说话人分离（区分不同说话人）
+        // speaker_count: 2, // 可选：说话人数量参考值（2-100），辅助算法判断说话人数量
+        language_hints: [langCode], // 指定语种以提升准确率（paraformer-v2 支持）
+      }
+    };
+    
+    // 调试：打印提交的参数（确认 diarization_enabled 已设置）
+    console.log('提交转录任务参数:', {
+      model: requestBody.model,
+      diarization_enabled: requestBody.parameters.diarization_enabled,
+      language_hints: requestBody.parameters.language_hints
+    });
+    
     const response = await fetch(DASHSCOPE_ASYNC_API_URL, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
+        'X-DashScope-Async': 'enable', // 必需：启用异步模式
       },
-      body: JSON.stringify({
-        model: 'paraformer-v2', // 推荐: 阿里最稳的长语音模型
-        input: {
-          file_urls: [file_url]
-        },
-        parameters: {
-          transcription: {
-            diarization_enabled: true, // 区分说话人
-            // speaker_count: 2 // 可选，只有确定的情况才加
-          }
-        }
-      })
+      body: JSON.stringify(requestBody)
     });
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
+      console.error('提交转录任务失败:', {
+        status: response.status,
+        errorData: errorData
+      });
       return res.status(response.status).json({
         error: '提交转录任务失败',
         message: errorData.message || errorData.error?.message || `HTTP ${response.status}`,

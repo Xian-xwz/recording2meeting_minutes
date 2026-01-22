@@ -31,8 +31,9 @@ export default async function handler(
         // const userId = await authenticateUser(req);
         
         return {
-          // 允许的音频文件类型
+          // 允许的音频和视频文件类型
           allowedContentTypes: [
+            // 音频文件
             'audio/mpeg',
             'audio/mp3',
             'audio/wav',
@@ -43,7 +44,17 @@ export default async function handler(
             'audio/ogg',
             'audio/webm',
             'audio/flac',
-            'audio/aac'
+            'audio/aac',
+            // 视频文件
+            'video/mp4',
+            'video/x-m4v',
+            'video/quicktime', // MOV
+            'video/avi',
+            'video/x-msvideo', // AVI
+            'video/x-matroska', // MKV
+            'video/webm',
+            'video/x-flv', // FLV
+            'video/x-ms-wmv' // WMV
           ],
           // 添加随机后缀避免文件名冲突
           addRandomSuffix: true,

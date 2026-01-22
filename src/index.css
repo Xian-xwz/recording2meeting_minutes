@@ -1,0 +1,55 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* 自定义样式，确保 contentEditable 区域美观 */
+.prose {
+  @apply text-slate-800;
+}
+
+/* 确保表格在编辑时也有良好的样式 */
+.prose table {
+  @apply w-full border-collapse;
+}
+
+.prose th {
+  @apply bg-slate-100 font-semibold;
+}
+
+.prose td,
+.prose th {
+  @apply border border-slate-300 px-4 py-2;
+}
+
+/* 确保列表有适当的间距 */
+.prose ul,
+.prose ol {
+  @apply my-4;
+}
+
+.prose li {
+  @apply my-2;
+}
+
+/* 标题样式优化 */
+.prose h1 {
+  @apply text-3xl font-bold mt-8 mb-4 text-slate-900;
+}
+
+.prose h2 {
+  @apply text-2xl font-semibold mt-6 mb-3 text-slate-900;
+}
+
+.prose h3 {
+  @apply text-xl font-semibold mt-4 mb-2 text-slate-800;
+}
+
+/* 段落间距 */
+.prose p {
+  @apply my-4 leading-7;
+}
+
+/* 强调文本 */
+.prose strong {
+  @apply font-semibold text-slate-900;
+}

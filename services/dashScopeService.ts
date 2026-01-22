@@ -17,8 +17,8 @@ const TEXT_MODEL = "qwen-max"; // 文本生成模型（用于生成会议纪要�
 // 文件大小限制（字节）
 // 短音频：使用 MultiModalConversation API（Base64，≤10MB Base64 编码后）
 const MAX_SHORT_AUDIO_SIZE = 7 * 1024 * 1024; // 7MB（Base64 编码后约 10MB）
-// 长音频：使用异步任务 API + Vercel Blob（无大小限制，但建议 ≤500MB）
-const MAX_AUDIO_SIZE = 500 * 1024 * 1024; // 500MB
+// 长音频：使用异步任务 API + Vercel Blob（DashScope 支持最大 2GB，时长 12 小时以内）
+const MAX_AUDIO_SIZE = 2 * 1024 * 1024 * 1024; // 2GB（与 DashScope 限制对齐）
 
 // 获取 API Key（现在主要用于生成会议纪要，音频转录通过后端）
 const getApiKey = (): string => {
@@ -148,7 +148,7 @@ export const transcribeLongAudio = async (audioFile: File, language: Language): 
   try {
     // 检查文件大小
     if (audioFile.size > MAX_AUDIO_SIZE) {
-      throw new Error(`文件过大，最大支持 ${MAX_AUDIO_SIZE / 1024 / 1024}MB 的文件。`);
+      throw new Error(`文件过大，最大支持 ${MAX_AUDIO_SIZE / 1024 / 1024 / 1024}GB（2GB）的文件。`);
     }
 
     // 导入 blobUploadService（动态导入避免循环依赖）
@@ -180,7 +180,10 @@ export const pollTranscriptionTask = async (
   taskId: string,
   onProgress?: (status: string, message: string) => void
 ): Promise<string> => {
-  const maxAttempts = 120; // 最多轮询 120 次（约 6 分钟，3秒间隔）
+  // 轮询超时设置：支持长录音（1小时+）
+  // DashScope 处理速度：数百倍加速，1小时录音通常需要 5-15 分钟
+  // 设置 400 次 × 3秒 = 20 分钟，足够覆盖排队 + 处理时间
+  const maxAttempts = 400; // 最多轮询 400 次（约 20 分钟，3秒间隔）
   const pollInterval = 3000; // 每 3 秒轮询一次
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -218,16 +221,90 @@ export const pollTranscriptionTask = async (
 };
 
 /**
- * 智能选择转录方式（根据文件大小自动选择）
+ * 从视频中提取音频
+ * 适用于：视频文件（MP4、MOV、AVI 等）
+ * 
+ * @param videoFile 视频文件
+ * @returns 音频文件的 Blob URL
+ */
+export const extractAudioFromVideo = async (videoFile: File): Promise<string> => {
+  try {
+    // 检查文件大小
+    const MAX_VIDEO_SIZE = 100 * 1024 * 1024; // 100MB（避免 Function 超时）
+    if (videoFile.size > MAX_VIDEO_SIZE) {
+      throw new Error(`视频文件过大，建议使用 ${MAX_VIDEO_SIZE / 1024 / 1024}MB 以下的文件`);
+    }
+
+    // 导入 blobUploadService（动态导入避免循环依赖）
+    const { uploadAudioToBlob } = await import('./blobUploadService');
+    
+    // 步骤 1: 上传视频到 Blob
+    const { url: videoUrl } = await uploadAudioToBlob(videoFile);
+    
+    // 步骤 2: 调用后端 API 提取音频
+    const response = await fetch('/api/extract-audio', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        video_url: videoUrl,
+      }),
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(errorData.message || `提取音频失败: ${response.status}`);
+    }
+
+    const data = await response.json();
+    
+    if (!data.audio_url) {
+      throw new Error('未获取到音频 URL');
+    }
+
+    return data.audio_url;
+  } catch (error: any) {
+    console.error("视频音频提取错误:", error);
+    throw error;
+  }
+};
+
+/**
+ * 处理视频文件：提取音频 → 转录
+ * 适用于：视频文件（MP4、MOV、AVI 等）
+ * 
+ * 注意：从视频提取的音频统一使用异步任务 API，避免同步调用权限问题
+ */
+export const transcribeVideo = async (videoFile: File, language: Language): Promise<string> => {
+  try {
+    // 步骤 1: 提取音频
+    const audioUrl = await extractAudioFromVideo(videoFile);
+    
+    // 步骤 2: 提交转录任务（使用提取的音频 URL，统一使用异步 API）
+    const taskId = await submitTranscriptionTask(audioUrl, language);
+    
+    // 步骤 3: 轮询任务状态
+    const transcript = await pollTranscriptionTask(taskId);
+
+    return transcript;
+  } catch (error: any) {
+    console.error("视频转录错误:", error);
+    throw error;
+  }
+};
+
+/**
+ * 智能选择转录方式（统一使用异步任务 API 以支持说话人分离）
  * 所有音频都通过后端 API 调用，避免 CORS 问题
+ * 
+ * 注意：
+ * - 统一使用 paraformer-v2 异步任务 API，支持说话人分离功能
+ * - 从视频提取的音频也统一使用异步任务 API
  */
 export const transcribeAudio = async (audioFile: File, language: Language): Promise<string> => {
-  // 如果文件 ≤7MB，使用短音频 API（通过后端）
-  if (audioFile.size <= MAX_SHORT_AUDIO_SIZE) {
-    return transcribeShortAudio(audioFile, language);
-  }
-  
-  // 否则使用长音频 API（通过后端）
+  // 统一使用异步任务 API（paraformer-v2），支持说话人分离
+  // 不再根据文件大小区分，所有音频都走异步流程
   return transcribeLongAudio(audioFile, language);
 };
 

@@ -1,7 +1,9 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { getDashScopeApiKey } from './utils.js';
+import OpenAI from 'openai';
 
-// DashScope API 配置
-const DASHSCOPE_MULTIMODAL_API_URL = "https://dashscope.aliyuncs.com/api/v1/services/audio/asr/multimodal";
+// DashScope OpenAI 兼容接口
+const DASHSCOPE_COMPATIBLE_API_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1";
 
 // 语言代码映射
 const getLanguageCode = (language: string): string => {
@@ -11,17 +13,6 @@ const getLanguageCode = (language: string): string => {
     'en': 'en'
   };
   return map[language] || 'zh';
-};
-
-// 根据语言获取转录提示词
-const getTranscribePrompt = (language: string): string => {
-  const prompts: Record<string, string> = {
-    'zh': '请准确地将此音频文件转录为简体中文。',
-    'zh-CN': '请准确地将此音频文件转录为简体中文。',
-    'zh-TW': '請準確地將此音頻文件轉錄為繁體中文。',
-    'en': 'Please transcribe this audio file accurately in English.'
-  };
-  return prompts[language] || prompts['zh'];
 };
 
 export default async function handler(
@@ -34,10 +25,15 @@ export default async function handler(
   }
 
   try {
-    const apiKey = process.env.DASHSCOPE_API_KEY;
-    if (!apiKey) {
-      return res.status(500).json({ error: 'DASHSCOPE_API_KEY 未配置' });
-    }
+    // 获取 API Key（会自动处理引号）
+    const apiKey = getDashScopeApiKey();
+    
+    // 调试：检查环境变量是否加载
+    console.log('环境变量检查:', {
+      hasApiKey: !!apiKey,
+      apiKeyPrefix: apiKey.substring(0, 10) + '...',
+      apiKeyLength: apiKey.length
+    });
 
     // 获取请求数据（JSON 格式，包含 base64 数据和元信息）
     const { audioData, mimeType, fileName, language, isShort } = req.body;
@@ -52,59 +48,60 @@ export default async function handler(
       : `data:${mimeType || 'audio/mpeg'};base64,${audioData}`;
 
     const langCode = getLanguageCode(language);
-    const transcribePrompt = getTranscribePrompt(language);
 
-    // 调用 DashScope MultiModalConversation API
-    const response = await fetch(DASHSCOPE_MULTIMODAL_API_URL, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: 'qwen3-asr-flash',
-        messages: [
-          {
-            role: 'system',
-            content: [{ text: '' }]
-          },
-          {
-            role: 'user',
-            content: [
-              { audio: dataUri },
-              { text: transcribePrompt }
-            ]
-          }
-        ],
-        result_format: 'message',
-        asr_options: {
-          enable_lid: true, // 启用语言识别
-          enable_itn: true, // 启用标点还原和口语数字转换
-          language: langCode
-        },
-        stream: false
-      })
+    // 使用 OpenAI SDK 调用 DashScope OpenAI 兼容接口
+    console.log('准备调用 DashScope API:', {
+      url: DASHSCOPE_COMPATIBLE_API_URL,
+      model: 'qwen3-asr-flash',
+      language: langCode,
+      audioDataLength: audioData.length,
+      mimeType
     });
 
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      return res.status(response.status).json({ 
-        error: 'DashScope API 请求失败',
-        message: errorData.message || errorData.error?.message || `HTTP ${response.status}`,
-        details: errorData
-      });
-    }
+    const client = new OpenAI({
+      apiKey: apiKey,
+      baseURL: DASHSCOPE_COMPATIBLE_API_URL,
+    });
 
-    const data = await response.json();
-    
+    const completion = await client.chat.completions.create({
+      model: 'qwen3-asr-flash',
+      messages: [
+        {
+          role: 'system',
+          content: [{ text: '' }]
+        },
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'input_audio',
+              input_audio: {
+                data: dataUri
+              }
+            }
+          ]
+        }
+      ],
+      stream: false,
+      extra_body: {
+        asr_options: {
+          language: langCode,
+          enable_itn: true // 启用标点还原和口语数字转换
+        }
+      }
+    });
+
+    console.log('DashScope API 调用成功');
+
     // 提取转录文本
-    const text = data.output?.choices?.[0]?.message?.content?.[0]?.text;
+    // OpenAI 兼容接口返回格式：completion.choices[0].message.content (字符串)
+    const text = completion.choices[0]?.message?.content;
     
     if (!text) {
       return res.status(500).json({ 
         error: '未生成转录文本',
         message: 'API 返回了空结果，请检查音频文件格式或重试。',
-        rawResponse: data
+        rawResponse: completion
       });
     }
 
@@ -112,6 +109,16 @@ export default async function handler(
 
   } catch (error: any) {
     console.error('转录错误:', error);
+    
+    // 处理 OpenAI SDK 的错误
+    if (error instanceof OpenAI.APIError) {
+      return res.status(error.status || 500).json({ 
+        error: 'DashScope API 请求失败',
+        message: error.message || 'API 错误',
+        code: error.code
+      });
+    }
+    
     return res.status(500).json({ 
       error: '转录失败',
       message: error.message || '未知错误'

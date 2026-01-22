@@ -23,6 +23,8 @@
 
 ## 工作流程
 
+### 音频文件处理流程
+
 ```
 ┌─────────────┐
 │   用户上传   │
@@ -65,14 +67,55 @@
 └─────────────────────────────────────┘
 ```
 
+### 视频文件处理流程
+
+```
+┌─────────────┐
+│   用户上传   │
+│  视频文件    │
+│ (MP4/MOV等) │
+└──────┬──────┘
+       │
+       ▼
+┌─────────────────────────────────────┐
+│  步骤 0: 客户端直传到 Vercel Blob   │
+│  - 使用 @vercel/blob/client          │
+│  - 获得 video_url                    │
+└──────┬──────────────────────────────┘
+       │
+       ▼
+┌─────────────────────────────────────┐
+│  步骤 1: 提取音频                    │
+│  POST /api/extract-audio             │
+│  - 接收 { video_url }                 │
+│  - 使用 FFmpeg 提取音频轨道           │
+│  - 上传音频到 Blob                    │
+│  - 返回 { audio_url }                │
+└──────┬──────────────────────────────┘
+       │
+       ▼
+┌─────────────────────────────────────┐
+│  步骤 2-4: 按音频流程处理            │
+│  (与音频文件处理流程相同)             │
+└─────────────────────────────────────┘
+```
+
 ### 流程说明
 
+#### 音频文件处理
 1. **文件上传**: 前端使用 `@vercel/blob/client` 直接上传到 Blob，获得 `file_url`
 2. **提交任务**: 前端将 `file_url` 发送到后端，后端调用 DashScope 异步 API，立即返回 `task_id`
 3. **轮询状态**: 前端每 3 秒查询一次任务状态，后端负责下载并解析 `transcription_url` 的 JSON，返回纯文本 `transcript`
 4. **生成纪要**: 用户确认转录文本后，前端调用 Qwen-max API 生成会议纪要
 
-**关键设计**: 步骤 3 和步骤 4 分离，避免在同一个 Function 中执行"查询 + 下载 + LLM 推理"，防止超时。
+#### 视频文件处理
+1. **视频上传**: 前端使用 `@vercel/blob/client` 直接上传视频到 Blob，获得 `video_url`
+2. **音频提取**: 前端调用 `/api/extract-audio`，后端使用 FFmpeg 提取音频轨道，上传到 Blob，返回 `audio_url`
+3. **后续流程**: 从 `audio_url` 开始，按照音频文件处理流程（步骤 2-4）继续
+
+**关键设计**: 
+- 步骤 3 和步骤 4 分离，避免在同一个 Function 中执行"查询 + 下载 + LLM 推理"，防止超时
+- 视频音频提取在独立 Function 中完成，避免影响后续转录流程
 
 ---
 
@@ -82,6 +125,7 @@
 |------|------|------|------|
 | **前端上传** | `@vercel/blob/client` | 客户端直传 SDK | [Vercel Blob Client Upload](https://vercel.com/docs/storage/vercel-blob/client-upload) |
 | **后端 API** | Vercel Functions (TypeScript) | Serverless 函数 | [Vercel Functions](https://vercel.com/docs/functions) |
+| **音频提取** | FFmpeg + `ffmpeg-static` | 从视频中提取音频轨道 | [FFmpeg on Vercel](https://github.com/vercel-labs/ffmpeg-on-vercel) |
 | **语音识别** | DashScope REST API | Qwen ASR 模型（paraformer-v2） | DashScope 官方 API 文档 |
 | **文本生成** | `openai` npm 包 | Qwen-max 模型 | OpenAI 兼容接口 |
 | **存储** | Vercel Blob Storage | 临时文件存储 | [Vercel Blob](https://vercel.com/docs/storage/vercel-blob) |
@@ -90,7 +134,41 @@
 
 ## API 路由设计
 
-### 1. POST /api/transcribe-submit
+### 1. POST /api/extract-audio
+
+**职责**: 从视频文件中提取音频轨道
+
+**请求**:
+```json
+{
+  "video_url": "https://xxx.vercel-storage.com/video.mp4"
+}
+```
+
+**响应**:
+```json
+{
+  "audio_url": "https://xxx.vercel-storage.com/audio.mp3",
+  "message": "音频提取成功"
+}
+```
+
+**实现**: 
+1. 从 Blob 下载视频文件到 `/tmp`
+2. 使用 FFmpeg 提取音频轨道（MP3 格式）
+3. 将提取的音频上传到 Blob
+4. 返回音频 URL
+
+**限制**:
+- 视频文件大小：建议 <100MB（受 Vercel Function 执行时间限制）
+- 执行时间：Hobby 10秒，Pro 60秒
+- 临时存储：`/tmp` 最多 500MB
+
+**依据**: [FFmpeg on Vercel](https://github.com/vercel-labs/ffmpeg-on-vercel)
+
+---
+
+### 2. POST /api/transcribe-submit
 
 **职责**: 接收 Blob URL，提交 DashScope 异步转录任务
 
@@ -114,7 +192,7 @@
 
 ---
 
-### 2. GET /api/transcribe-status
+### 3. GET /api/transcribe-status
 
 **职责**: 查询任务状态，如果成功则下载并解析 `transcription_url` JSON
 
@@ -147,7 +225,7 @@
 
 ---
 
-### 3. POST /api/generate-minutes
+### 4. POST /api/generate-minutes
 
 **职责**: 接收转录文本，调用 Qwen-max 生成会议纪要
 
@@ -172,7 +250,63 @@
 
 ## 详细实现
 
-### 1. 客户端直传 (Client Upload)
+### 1. 视频音频提取 (Video Audio Extraction)
+
+**文件**: `api/extract-audio.ts`
+
+**依据**: [FFmpeg on Vercel](https://github.com/vercel-labs/ffmpeg-on-vercel)
+
+**依赖安装**:
+```bash
+npm install ffmpeg-static fluent-ffmpeg
+npm install --save-dev @types/fluent-ffmpeg
+```
+
+**Vercel 配置** (`vercel.json`):
+```json
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/extract-audio.ts": {
+      "memory": 3009,
+      "maxDuration": 60
+    }
+  }
+}
+```
+
+**Next.js 配置** (`next.config.ts` 或 `vite.config.ts`):
+需要在配置中声明 FFmpeg 二进制文件，具体参考 [FFmpeg on Vercel 示例](https://github.com/vercel-labs/ffmpeg-on-vercel)
+
+**Function 逻辑**:
+1. 接收 `{ video_url }` 请求
+2. 从 Blob 下载视频文件到 `/tmp/video-{timestamp}.mp4`
+3. 使用 FFmpeg 提取音频：
+   ```typescript
+   ffmpeg(videoPath)
+     .noVideo()  // 移除视频轨道
+     .audioCodec('libmp3lame')  // 使用 MP3 编码
+     .audioBitrate(128)  // 设置比特率
+     .save(audioPath)
+   ```
+4. 将提取的音频上传到 Blob
+5. 清理临时文件
+6. 返回 `{ audio_url }`
+
+**限制与注意事项**:
+- **文件大小**: 建议视频文件 <100MB，避免 Function 超时
+- **执行时间**: Hobby 10秒，Pro 60秒（大视频可能超时）
+- **临时存储**: `/tmp` 最多 500MB
+- **异步处理**: 对于大视频（>100MB），可能需要先上传到 Blob，然后异步处理
+
+**错误处理**:
+- FFmpeg 提取失败：返回错误信息
+- 文件下载失败：返回网络错误
+- 上传失败：返回 Blob 错误
+
+---
+
+### 2. 客户端直传 (Client Upload)
 
 #### 1.1 安装依赖
 
@@ -206,7 +340,7 @@ npm install @vercel/blob
 
 ---
 
-### 2. 提交转录任务 (Submit Transcription Task)
+### 3. 提交转录任务 (Submit Transcription Task)
 
 **文件**: `api/transcribe-submit.ts`
 
@@ -256,7 +390,7 @@ npm install @vercel/blob
 
 ---
 
-### 3. 查询任务状态 (Query Task Status)
+### 4. 查询任务状态 (Query Task Status)
 
 **文件**: `api/transcribe-status.ts`
 
@@ -387,6 +521,12 @@ const pollTranscriptionTask = async (taskId: string): Promise<string> => {
 
 ### 新增的接口
 
+- **`api/extract-audio.ts`**: 新增（视频音频提取）
+  - 接收 `{ video_url }`
+  - 使用 FFmpeg 提取音频轨道
+  - 上传音频到 Blob
+  - 返回 `{ audio_url }`
+
 - **`api/transcribe-status.ts`**: 新增或重写现有文件
   - 查询任务状态
   - 下载并解析 `transcription_url` JSON
@@ -399,8 +539,12 @@ const pollTranscriptionTask = async (taskId: string): Promise<string> => {
 
 ### 前端逻辑
 
-- **文件 ≤7MB**: 走 `api/transcribe.ts`（同步，快速）
-- **文件 >7MB**: 走新流程（Client Upload → `transcribe-submit` → 轮询 → `generate-minutes`）
+- **音频文件 ≤7MB**: 走 `api/transcribe.ts`（同步，快速）
+- **音频文件 >7MB**: 走新流程（Client Upload → `transcribe-submit` → 轮询 → `generate-minutes`）
+- **视频文件**: 
+  1. Client Upload 视频到 Blob → 获得 `video_url`
+  2. 调用 `api/extract-audio` → 获得 `audio_url`
+  3. 从 `audio_url` 开始，按音频文件流程处理（`transcribe-submit` → 轮询 → `generate-minutes`）
 
 ---
 
@@ -461,6 +605,7 @@ VITE_DASHSCOPE_API_KEY=your_dashscope_api_key
 
 | 操作 | 预计耗时 | Vercel 限制 | 风险 |
 |------|----------|-------------|------|
+| 视频音频提取 | 5-30秒 | Hobby: 10s, Pro: 60s | **中等风险**（大视频可能超时） |
 | 提交任务 | <1秒 | - | 无 |
 | 查询状态 | <1秒 | - | 无 |
 | 下载 JSON | <2秒 | - | 无 |
@@ -477,6 +622,13 @@ VITE_DASHSCOPE_API_KEY=your_dashscope_api_key
 - 前端轮询到 `transcript` 后，先显示给用户
 - 用户确认后，点击"生成纪要"按钮，再调用 `POST /api/generate-minutes`
 - **优势**: 用户可以选择是否生成纪要，避免不必要的超时
+
+**视频音频提取优化**:
+- **小视频（<100MB）**: 直接在 Function 中处理，通常 <30秒
+- **大视频（>100MB）**: 
+  - 方案 1：先上传到 Blob，异步处理（需要额外的任务队列）
+  - 方案 2：提示用户压缩视频或使用音频文件
+  - 方案 3：使用外部服务（如 Cloudinary）进行音频提取
 
 ### 建议
 
@@ -497,23 +649,42 @@ VITE_DASHSCOPE_API_KEY=your_dashscope_api_key
 
 ## 安全考虑
 
-1. **文件类型验证**: 在 `onBeforeGenerateToken` 中限制允许的音频文件类型
-2. **文件大小限制**: 前端和后端都进行大小检查（建议最大 500MB）
+1. **文件类型验证**: 
+   - 音频文件：在 `onBeforeGenerateToken` 中限制允许的音频文件类型
+   - 视频文件：限制允许的视频文件类型（MP4、MOV、AVI 等）
+2. **文件大小限制**: 
+   - 音频文件：前端和后端都进行大小检查（建议最大 2GB）
+   - 视频文件：前端和后端都进行大小检查（建议最大 100MB，避免 Function 超时）
 3. **用户认证**: 在生产环境中添加用户认证逻辑（可选）
 4. **API Key 保护**: 永远不要在前端代码中暴露 API Key
 5. **Blob 访问控制**: 根据需求设置 `access: 'public'` 或 `'private'`
+6. **FFmpeg 安全**: 限制 FFmpeg 命令参数，防止命令注入攻击
 
 ---
 
 ## 测试清单
 
+### 音频文件处理
 - [ ] 客户端直传小文件（< 4.5MB）
 - [ ] 客户端直传大文件（> 4.5MB）
 - [ ] 提交转录任务并获取 task_id
 - [ ] 轮询任务状态直到完成
 - [ ] 下载并解析 transcription_url JSON
 - [ ] 生成会议纪要
-- [ ] 错误处理（网络错误、API 错误、超时）
+
+### 视频文件处理
+- [ ] 客户端直传视频文件（MP4、MOV 等）
+- [ ] 视频音频提取（小视频 <100MB）
+- [ ] 视频音频提取（大视频 >100MB，异步处理）
+- [ ] 提取后的音频转录流程
+
+### 错误处理
+- [ ] 网络错误处理
+- [ ] API 错误处理
+- [ ] 超时处理
+- [ ] FFmpeg 提取失败处理
+
+### 环境测试
 - [ ] 本地开发环境（不依赖 ngrok）
 - [ ] 生产环境部署
 - [ ] 超时场景测试（长文本生成纪要）
@@ -524,6 +695,9 @@ VITE_DASHSCOPE_API_KEY=your_dashscope_api_key
 
 - [Vercel Blob Client Upload](https://vercel.com/docs/storage/vercel-blob/client-upload)
 - [Vercel Functions Limits](https://vercel.com/docs/functions/limitations)
+- [FFmpeg on Vercel](https://github.com/vercel-labs/ffmpeg-on-vercel) - Vercel 官方 FFmpeg 示例
+- [ffmpeg-static](https://www.npmjs.com/package/ffmpeg-static) - FFmpeg 二进制文件
+- [fluent-ffmpeg](https://www.npmjs.com/package/fluent-ffmpeg) - FFmpeg Node.js 封装
 - [DashScope ASR REST API](https://help.aliyun.com/zh/model-studio/developer-reference/api-details-9)
 - [OpenAI SDK (npm)](https://www.npmjs.com/package/openai)
 
@@ -534,3 +708,8 @@ VITE_DASHSCOPE_API_KEY=your_dashscope_api_key
 - **2025-01-XX**: 初始版本，实现客户端直传 + 异步轮询 + 分离处理模式
 - **架构决策**: 采用方案 A（分离查询和生成纪要），避免超时风险
 - **技术选型**: TypeScript + fetch (DashScope) + openai npm (Qwen-max)
+- **2025-01-XX**: 新增视频音频提取功能
+  - 支持视频文件上传（MP4、MOV 等）
+  - 使用 FFmpeg 提取音频轨道
+  - 提取后的音频按现有流程处理
+  - 支持 1 小时左右的视频文件

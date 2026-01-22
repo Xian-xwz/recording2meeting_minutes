@@ -20,10 +20,10 @@ export interface UploadResult {
  */
 export const uploadAudioToBlob = async (file: File): Promise<UploadResult> => {
   try {
-    // 文件大小检查（可选，Vercel Blob 本身支持大文件）
-    const MAX_FILE_SIZE = 500 * 1024 * 1024; // 500MB
+    // 文件大小检查：DashScope 支持最大 2GB，时长 12 小时以内
+    const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024; // 2GB（与 DashScope 限制对齐）
     if (file.size > MAX_FILE_SIZE) {
-      throw new Error(`文件过大，最大支持 ${MAX_FILE_SIZE / 1024 / 1024}MB`);
+      throw new Error(`文件过大，最大支持 ${MAX_FILE_SIZE / 1024 / 1024 / 1024}GB`);
     }
 
     // 使用客户端 SDK 直接上传
