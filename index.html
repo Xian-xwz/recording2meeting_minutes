@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MinuteMaster AI</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+      /* Print styles for PDF generation */
+      @media print {
+        @page {
+          margin: 20mm;
+        }
+        body {
+          background-color: white;
+          color: black;
+        }
+        .no-print {
+          display: none !important;
+        }
+        .print-only {
+          display: block !important;
+          width: 100%;
+          position: static;
+          overflow: visible;
+          height: auto;
+        }
+        /* Ensure markdown content flows properly */
+        .markdown-content {
+          font-size: 12pt;
+          line-height: 1.5;
+        }
+        h1 { font-size: 24pt; margin-bottom: 0.5em; }
+        h2 { font-size: 18pt; margin-top: 1em; margin-bottom: 0.5em; }
+        h3 { font-size: 14pt; margin-top: 1em; margin-bottom: 0.5em; }
+        p { margin-bottom: 0.8em; }
+        ul, ol { margin-bottom: 0.8em; padding-left: 1.5em; }
+        li { margin-bottom: 0.3em; }
+      }
+    </style>
+  <script type="importmap">
+{
+  "imports": {
+    "react/": "https://esm.sh/react@^19.2.3/",
+    "react": "https://esm.sh/react@^19.2.3",
+    "react-markdown": "https://esm.sh/react-markdown@^10.1.0",
+    "@google/genai": "https://esm.sh/@google/genai@^1.38.0",
+    "lucide-react": "https://esm.sh/lucide-react@^0.562.0",
+    "react-dom/": "https://esm.sh/react-dom@^19.2.3/"
+  }
+}
+</script>
+<link rel="stylesheet" href="/index.css">
+</head>
+  <body class="bg-slate-50 text-slate-900 h-screen overflow-hidden flex flex-col">
+    <div id="root" class="flex-1 flex flex-col h-full"></div>
+  <script type="module" src="/index.tsx"></script>
+</body>
+</html>

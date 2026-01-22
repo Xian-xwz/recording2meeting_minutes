@@ -1,0 +1,5 @@
+{
+  "name": "MinuteMaster AI",
+  "description": "An intelligent meeting assistant that converts audio recordings into editable transcripts and professionally formatted Markdown meeting minutes, ready for PDF export.",
+  "requestFramePermissions": []
+}
