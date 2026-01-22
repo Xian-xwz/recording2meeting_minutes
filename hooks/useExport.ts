@@ -371,9 +371,9 @@ export const useExport = (): UseExportReturn => {
         image: { type: 'jpeg', quality: 0.98 },
         html2canvas: {
           scale: 2, // 提高清晰度
-          useCORS: true, // 允许跨域资源（现在都是 Base64，不需要了，但保留以防万一）
+          useCORS: true, // 允许跨域资源（关键：处理外部图片的 CORS 问题）
           allowTaint: false, // 不允许污染 canvas（安全）
-          logging: false, // 关闭日志（减少噪音）
+          logging: true, // 开启日志（便于调试图片跨域问题）
           onclone: (clonedDoc: Document) => {
             // 移除打印时不需要的元素
             const noPrintElements = clonedDoc.querySelectorAll('.no-print');
