@@ -74,8 +74,8 @@ export default async function handler(
         
         console.log('文件上传完成:', {
           url: blob.url,
-          size: blob.size,
           contentType: blob.contentType,
+          pathname: blob.pathname,
           tokenPayload: tokenPayload ? JSON.parse(tokenPayload) : null,
         });
 
