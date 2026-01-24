@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import html2pdf from 'html2pdf.js';
 import { asBlob } from 'html-docx-js-typescript';
+import { saveAs } from 'file-saver';
 
 // 缓存已转换的 blob URL，避免重复转换
 const blobUrlCache = new Map<string, string>();
@@ -318,22 +319,21 @@ const cleanHtmlForWord = (html: string): string => {
  * 1. 使用 Word 兼容的 CSS 属性（移除 border-radius、hover 等）
  * 2. 简化颜色值（使用 black、#0000ff 等简单值）
  * 3. 使用 pt 单位（Word 标准单位）
- * 4. 添加 Word 命名空间声明（提高兼容性）
- * 5. 移除可能导致问题的复杂样式
+ * 4. 使用标准 HTML 结构（html-docx-js-typescript 会自动处理转换为 .docx）
+ * 5. 移除可能导致问题的复杂样式和命名空间声明
  * 
- * 参考：html-docx-js-typescript 使用 altchunks，需要完整的 HTML 文档结构
+ * 重要：html-docx-js-typescript 期望标准 HTML，不需要 Word 命名空间声明
+ * 库会自动将 HTML 转换为真正的 .docx 二进制格式（ZIP 压缩包）
  */
 const buildWordHtml = (contentHtml: string): string => {
   // 清理 HTML，移除可能导致问题的内联样式
   const cleanedHtml = cleanHtmlForWord(contentHtml);
   
+  // 使用标准 HTML 结构，让 html-docx-js-typescript 自动处理转换
   return `<!DOCTYPE html>
-<html xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns:m="http://schemas.microsoft.com/office/2004/12/omml" xmlns="http://www.w3.org/1999/xhtml">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="ProgId" content="Word.Document">
-  <meta name="Generator" content="Microsoft Word">
-  <meta name="Originator" content="Microsoft Word">
   <style>
     /* 基础样式 - Word 兼容 */
     body {
@@ -546,7 +546,7 @@ export const useExport = (): UseExportReturn => {
 
       // 转换为 Word 文档
       // 优化配置：使用更标准的边距（约 2.5cm = 1440 twips）
-      const wordBlob = await asBlob(fullHtml, {
+      const wordBlobResult = await asBlob(fullHtml, {
         orientation: 'portrait' as const,
         margins: {
           top: 1440,    // 1 inch = 1440 twips (约 2.5cm)
@@ -559,24 +559,43 @@ export const useExport = (): UseExportReturn => {
         },
       });
 
+      // 在浏览器环境中，asBlob 应该返回 Blob 类型
+      // 如果返回 Buffer（Node.js 环境），需要转换为 Blob
+      let wordBlob: Blob;
+      if (wordBlobResult instanceof Blob) {
+        wordBlob = wordBlobResult;
+      } else {
+        // 如果是 Buffer，先转换为 ArrayBuffer，再创建 Blob
+        const buffer = wordBlobResult as unknown as { buffer: ArrayBuffer; byteLength: number };
+        const arrayBuffer = buffer.buffer.slice(buffer.buffer.byteLength - buffer.byteLength, buffer.buffer.byteLength);
+        wordBlob = new Blob([arrayBuffer], { 
+          type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' 
+        });
+      }
+
+      // 验证生成的 blob 类型（调试用）
       console.log('[Word 导出] Word 文档生成成功，开始下载...', { 
         fileSize: wordBlob.size,
-        fileName
+        fileName,
+        blobType: wordBlob.type,
+        blobConstructor: wordBlob.constructor.name
       });
 
-      // 使用原生下载方法（替代 file-saver，避免 HTTP 环境下的安全限制）
-      const url = URL.createObjectURL(wordBlob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      
-      // 延迟清理，确保下载已开始
-      setTimeout(() => {
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-      }, 100);
+      // 验证：检查是否是真正的 .docx blob（应该是 application/vnd.openxmlformats-officedocument.wordprocessingml.document）
+      // 如果不是，说明库可能有问题，手动设置正确的 MIME 类型
+      if (!wordBlob.type || !wordBlob.type.includes('wordprocessingml')) {
+        console.warn('[Word 导出] 警告：生成的 blob 类型可能不正确:', wordBlob.type);
+        console.warn('[Word 导出] 尝试手动设置正确的 MIME 类型');
+        // 如果类型不正确，手动创建新的 Blob 并设置正确的 MIME 类型
+        const correctedBlob = new Blob([await wordBlob.arrayBuffer()], {
+          type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        });
+        saveAs(correctedBlob, fileName);
+      } else {
+        // 使用 file-saver 库下载文件（确保正确的 MIME 类型和文件格式）
+        // html-docx-js-typescript 返回的是真正的 .docx Blob，file-saver 能正确处理
+        saveAs(wordBlob, fileName);
+      }
       
       console.log('[Word 导出] 导出成功', { method: 'html-docx-js-typescript' });
     } catch (error: any) {
