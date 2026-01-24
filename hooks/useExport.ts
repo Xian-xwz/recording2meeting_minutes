@@ -632,6 +632,7 @@ export const useExport = (): UseExportReturn => {
         },
         body: JSON.stringify({
           htmlContent: fullHtml,
+          title: title, // 传递标题，用于页眉页脚
           fileName: fileName, // 传递文件名，API 会处理 URL 编码
         }),
       });
@@ -662,7 +663,20 @@ export const useExport = (): UseExportReturn => {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = fileName; // 浏览器会自动处理文件名编码
+      
+      // 获取文件名（优先从响应头获取，否则使用传入的 fileName）
+      const disposition = response.headers.get('Content-Disposition');
+      let finalFileName = fileName;
+      if (disposition && disposition.includes('filename*=')) {
+        try {
+          finalFileName = decodeURIComponent(disposition.split("filename*=UTF-8''")[1]);
+        } catch {
+          // 如果解析失败，使用默认文件名
+          finalFileName = fileName;
+        }
+      }
+      
+      a.download = finalFileName; // 浏览器会自动处理文件名编码
       document.body.appendChild(a);
       a.click();
       

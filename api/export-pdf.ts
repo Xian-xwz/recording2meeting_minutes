@@ -1,15 +1,15 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import puppeteer from 'puppeteer-core';
-import chromium from '@sparticuz/chromium-min';
+import chromium from '@sparticuz/chromium';
 
 /**
  * PDF 文档导出 API
- * 依据: puppeteer-core + @sparticuz/chromium-min 在 Vercel Serverless 环境中生成 PDF
+ * 依据: puppeteer-core + @sparticuz/chromium 在 Vercel Serverless 环境中生成 PDF
  * 
  * 职责: 接收 HTML 内容，使用无头浏览器渲染并转换为 PDF 格式
  * 
  * 请求: POST /api/export-pdf
- * Body: { htmlContent: string, fileName?: string }
+ * Body: { htmlContent: string, title?: string, fileName?: string }
  * 
  * 响应: PDF 二进制流（Content-Type: application/pdf）
  */
@@ -17,54 +17,34 @@ export default async function handler(
   req: VercelRequest,
   res: VercelResponse
 ) {
-  // 1. 只允许 POST 请求
   if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Method not allowed' });
+    return res.status(405).json({ error: 'Method Not Allowed' });
   }
 
   try {
-    const { htmlContent, fileName } = req.body;
+    const { htmlContent, title = '会议纪要', fileName } = req.body;
 
     if (!htmlContent) {
-      return res.status(400).json({ error: '缺少 htmlContent 参数' });
+      return res.status(400).json({ error: 'Missing htmlContent' });
     }
 
-    // 检查 HTML 内容大小（Vercel 限制 4.5 MB）
-    const htmlSizeInMB = Buffer.byteLength(htmlContent, 'utf8') / (1024 * 1024);
-    if (htmlSizeInMB > 4) {
-      console.warn(`[PDF 导出 API] HTML 内容较大: ${htmlSizeInMB.toFixed(2)} MB，可能接近 Vercel 限制`);
-    }
+    console.log(`[PDF 导出 API] 开始生成: ${title}`);
 
-    console.log('[PDF 导出 API] 开始生成 PDF 文档...', {
-      htmlSize: `${htmlSizeInMB.toFixed(2)} MB`,
-      hasFileName: !!fileName
-    });
-
-    // 2. 启动无头浏览器
-    // 在 Vercel 环境中使用 chromium-min，本地开发环境可能需要不同的配置
+    // 1. 启动服务器端的无头浏览器
+    // @sparticuz/chromium 会自动寻找适合当前环境的可执行文件
+    // 在 Vercel 环境中使用 chromium，本地开发环境使用系统 Chrome
     let browser;
-    try {
-      // 尝试使用 chromium-min（适用于 Vercel Serverless）
+    
+    if (process.env.VERCEL || process.env.VERCEL_ENV) {
+      // Vercel 生产环境：使用 @sparticuz/chromium
       browser = await puppeteer.launch({
         args: chromium.args,
         defaultViewport: chromium.defaultViewport,
         executablePath: await chromium.executablePath(),
         headless: chromium.headless,
-        ignoreHTTPSErrors: true,
       });
-    } catch (error: any) {
-      // 如果在本地环境失败，尝试使用系统 Chrome（如果可用）
-      // 注意：这仅用于本地开发测试，Vercel 环境会使用上面的配置
-      if (process.env.VERCEL_ENV) {
-        // 在 Vercel 环境中，如果失败应该抛出错误
-        throw error;
-      }
-      
-      console.warn('[PDF 导出 API] 使用 chromium-min 失败，尝试使用系统 Chrome...');
+    } else {
       // 本地开发环境：尝试使用系统 Chrome
-      // Windows: C:\Program Files\Google\Chrome\Application\chrome.exe
-      // macOS: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
-      // Linux: /usr/bin/google-chrome 或 /usr/bin/chromium-browser
       const possiblePaths = [
         'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
         'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
@@ -89,11 +69,12 @@ export default async function handler(
       if (!executablePath) {
         throw new Error(
           '无法找到 Chrome/Chromium 可执行文件。' +
-          '在 Vercel 环境中，chromium-min 会自动下载。' +
+          '在 Vercel 环境中，@sparticuz/chromium 会自动下载。' +
           '在本地开发环境中，请确保已安装 Chrome 浏览器。'
         );
       }
       
+      console.log(`[PDF 导出 API] 本地开发环境：使用系统 Chrome (${executablePath})`);
       browser = await puppeteer.launch({
         args: ['--no-sandbox', '--disable-setuid-sandbox'],
         executablePath,
@@ -103,34 +84,35 @@ export default async function handler(
     }
 
     try {
-      // 3. 创建新页面
       const page = await browser.newPage();
 
-      // 4. 设置页面内容
-      // 使用 data URL 方式加载 HTML，确保 Base64 图片能正确显示
-      await page.setContent(htmlContent, {
-        waitUntil: 'networkidle0', // 等待所有资源加载完成
-      });
+      // 2. 设置页面内容
+      // 这里的 CSS 是为了让 PDF 排版更好看
+      await page.setContent(htmlContent, { waitUntil: 'networkidle0' });
 
-      // 5. 生成 PDF
+      // 3. 生成 PDF
       const pdfBuffer = await page.pdf({
         format: 'A4',
-        printBackground: true, // 包含背景颜色和图片
+        printBackground: true, // 保留背景色
         margin: {
           top: '20mm',
-          right: '15mm',
           bottom: '20mm',
-          left: '15mm',
+          left: '20mm',
+          right: '20mm',
         },
-        preferCSSPageSize: false, // 使用 format 而非 CSS 页面大小
+        displayHeaderFooter: true,
+        // 自定义页脚（显示页码）
+        footerTemplate: `
+          <div style="font-size: 10px; text-align: center; width: 100%; color: #999;">
+            <span class="pageNumber"></span> / <span class="totalPages"></span>
+          </div>
+        `,
+        headerTemplate: '<div></div>', // 空页眉，防止默认显示日期
       });
 
       // 检查生成的文件大小
       const fileSizeInMB = pdfBuffer.length / (1024 * 1024);
-      console.log('[PDF 导出 API] PDF 文档生成成功', {
-        fileSize: `${fileSizeInMB.toFixed(2)} MB`,
-        bufferType: pdfBuffer.constructor.name
-      });
+      console.log(`[PDF 导出 API] 生成成功，大小: ${(pdfBuffer.length / 1024).toFixed(2)} KB`);
 
       // 检查是否超过 Vercel 响应大小限制（4.5 MB）
       if (fileSizeInMB > 4.5) {
@@ -142,18 +124,16 @@ export default async function handler(
         });
       }
 
-      // 6. 设置响应头
-      const safeFileName = fileName 
-        ? encodeURIComponent(fileName) 
-        : `会议纪要_${new Date().toISOString().split('T')[0]}.pdf`;
-      
+      // 4. 返回文件流
       res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${safeFileName}`);
+      
+      // 优先使用传入的 fileName，否则使用 title
+      const finalFileName = fileName || `${title}.pdf`;
+      const encodedFilename = encodeURIComponent(finalFileName);
+      res.setHeader('Content-Disposition', `attachment; filename="${encodedFilename}"; filename*=UTF-8''${encodedFilename}`);
       res.setHeader('Content-Length', pdfBuffer.length.toString());
       
-      // 7. 返回二进制流
       res.send(pdfBuffer);
-      console.log('[PDF 导出 API] PDF 文档已发送给客户端');
 
     } finally {
       // 确保关闭浏览器，释放资源
@@ -161,17 +141,10 @@ export default async function handler(
     }
 
   } catch (error: any) {
-    console.error('[PDF 导出 API] PDF 生成失败:', error);
-    console.error('[PDF 导出 API] 错误详情:', {
-      message: error.message,
-      stack: error.stack,
-      name: error.name,
-    });
-    
-    return res.status(500).json({
-      error: 'PDF 文档生成失败',
-      message: error.message || '未知错误',
-      details: process.env.NODE_ENV === 'development' ? error.stack : undefined
+    console.error('[PDF 导出 API] 生成失败:', error);
+    return res.status(500).json({ 
+      error: 'PDF Generation Failed', 
+      message: error.message || '服务器内部错误' 
     });
   }
 }
