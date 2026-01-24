@@ -57,9 +57,9 @@ const extractBlobUrlsFromCss = (cssText: string): string[] => {
  * 1. <img> 标签的 src 和 data-src 属性
  * 2. 内联 style 属性中的 background-image: url(blob:...)
  * 3. <style> 标签内的 CSS 规则
- * 返回处理后的克隆 DOM
+ * 返回处理后的克隆 DOM 和是否发现 blob URL 的标志
  */
-const preprocessDomForExport = async (element: HTMLElement): Promise<HTMLElement> => {
+const preprocessDomForExport = async (element: HTMLElement): Promise<{ clone: HTMLElement; hasBlobUrls: boolean }> => {
   // 深度克隆 DOM
   const clone = element.cloneNode(true) as HTMLElement;
   
@@ -125,8 +125,9 @@ const preprocessDomForExport = async (element: HTMLElement): Promise<HTMLElement
         '可能存在于未扫描的位置（如 data-* 属性、JavaScript 生成的动态内容等）'
       );
       console.warn('未处理的 blob URL 位置示例:', htmlContent.substring(0, 500));
+      return { clone, hasBlobUrls: true };
     }
-    return clone;
+    return { clone, hasBlobUrls: false };
   }
   
   console.log(`发现 ${blobUrlTasks.length} 个 blob URL，开始转换...`, {
@@ -221,7 +222,7 @@ const preprocessDomForExport = async (element: HTMLElement): Promise<HTMLElement
     console.log('✅ 验证通过：所有 blob URL 已成功转换');
   }
   
-  return clone;
+  return { clone, hasBlobUrls: true };
 };
 
 /**
@@ -468,7 +469,8 @@ export const useExport = (): UseExportReturn => {
         return;
       }
 
-      console.log('开始 PDF 导出（使用原生打印）...', { 
+      console.log('[PDF 导出] 开始导出（方法：浏览器原生打印 window.print）...', { 
+        method: 'window.print',
         contentLength: htmlContent.length
       });
 
@@ -477,11 +479,12 @@ export const useExport = (): UseExportReturn => {
       // 打印样式已在 index.html 的 @media print 中定义，会隐藏 .no-print 元素
       window.print();
       
-      console.log('PDF 导出：已打开打印预览，用户可以选择"另存为 PDF"');
+      console.log('[PDF 导出] 已打开打印预览，用户可以选择"另存为 PDF"');
 
     } catch (error: any) {
-      console.error('PDF 导出失败:', error);
-      console.error('错误详情:', {
+      console.error('[PDF 导出] 导出失败:', error);
+      console.error('[PDF 导出] 错误详情:', {
+        method: 'window.print',
         message: error.message,
         stack: error.stack,
         name: error.name,
@@ -515,11 +518,20 @@ export const useExport = (): UseExportReturn => {
       const title = extractTitle(htmlContent);
       const fileName = generateFileName(title, 'docx');
 
-      console.log('开始 Word 导出...', { fileName, contentLength: htmlContent.length });
+      console.log('[Word 导出] 开始导出（方法：html-docx-js-typescript asBlob）...', { 
+        method: 'html-docx-js-typescript',
+        fileName, 
+        contentLength: htmlContent.length 
+      });
 
       // 预处理：转换所有 blob URL 为 Base64（与 PDF 共享同一套逻辑）
-      console.log('预处理 DOM：转换 blob URL 图片...');
-      const processedClone = await preprocessDomForExport(element);
+      const { clone: processedClone, hasBlobUrls } = await preprocessDomForExport(element);
+      
+      if (hasBlobUrls) {
+        console.log('[Word 导出] 预处理完成：已转换 blob URL 图片为 Base64');
+      } else {
+        console.log('[Word 导出] 预处理完成：未发现 blob URL，跳过转换步骤');
+      }
 
       // 获取处理后的 HTML 内容
       const processedHtml = processedClone.innerHTML;
@@ -527,11 +539,14 @@ export const useExport = (): UseExportReturn => {
       // 构建完整的 HTML 文档（包含样式和编码声明）
       const fullHtml = buildWordHtml(processedHtml);
 
-      console.log('准备转换为 Word 文档...', { htmlLength: fullHtml.length });
+      console.log('[Word 导出] 准备转换为 Word 文档...', { 
+        htmlLength: fullHtml.length,
+        library: 'html-docx-js-typescript'
+      });
 
       // 转换为 Word 文档
       // 优化配置：使用更标准的边距（约 2.5cm = 1440 twips）
-      const blob = await asBlob(fullHtml, {
+      const wordBlob = await asBlob(fullHtml, {
         orientation: 'portrait' as const,
         margins: {
           top: 1440,    // 1 inch = 1440 twips (约 2.5cm)
@@ -544,10 +559,13 @@ export const useExport = (): UseExportReturn => {
         },
       });
 
-      console.log('Word 文档生成成功，开始下载...', { blobSize: blob.size });
+      console.log('[Word 导出] Word 文档生成成功，开始下载...', { 
+        fileSize: wordBlob.size,
+        fileName
+      });
 
       // 使用原生下载方法（替代 file-saver，避免 HTTP 环境下的安全限制）
-      const url = URL.createObjectURL(blob);
+      const url = URL.createObjectURL(wordBlob);
       const a = document.createElement('a');
       a.href = url;
       a.download = fileName;
@@ -560,10 +578,11 @@ export const useExport = (): UseExportReturn => {
         URL.revokeObjectURL(url);
       }, 100);
       
-      console.log('Word 导出成功');
+      console.log('[Word 导出] 导出成功', { method: 'html-docx-js-typescript' });
     } catch (error: any) {
-      console.error('Word 导出失败:', error);
-      console.error('错误详情:', {
+      console.error('[Word 导出] 导出失败:', error);
+      console.error('[Word 导出] 错误详情:', {
+        method: 'html-docx-js-typescript',
         message: error.message,
         stack: error.stack,
         name: error.name,
