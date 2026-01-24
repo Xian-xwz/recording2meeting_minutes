@@ -1,5 +1,4 @@
 import { useCallback, useState } from 'react';
-import html2pdf from 'html2pdf.js';
 
 // 缓存已转换的 blob URL，避免重复转换
 const blobUrlCache = new Map<string, string>();
@@ -323,6 +322,134 @@ const cleanHtmlForWord = (html: string): string => {
  * 重要：html-docx-js-typescript 期望标准 HTML，不需要 Word 命名空间声明
  * 库会自动将 HTML 转换为真正的 .docx 二进制格式（ZIP 压缩包）
  */
+/**
+ * 构建 PDF 导出的完整 HTML 文档
+ */
+const buildPdfHtml = (contentHtml: string): string => {
+  // 清理 HTML，移除可能导致问题的内联样式
+  const cleanedHtml = cleanHtmlForWord(contentHtml);
+  
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    /* PDF 导出样式 */
+    @page {
+      size: A4;
+      margin: 20mm 15mm;
+    }
+    
+    body {
+      font-family: "Microsoft YaHei", "SimSun", Arial, sans-serif;
+      font-size: 12pt;
+      line-height: 1.6;
+      color: #000;
+      margin: 0;
+      padding: 0;
+    }
+    
+    /* 标题样式 */
+    h1 {
+      font-size: 24pt;
+      font-weight: bold;
+      margin-top: 20pt;
+      margin-bottom: 12pt;
+      color: #000;
+      page-break-after: avoid;
+    }
+    
+    h2 {
+      font-size: 18pt;
+      font-weight: bold;
+      margin-top: 16pt;
+      margin-bottom: 10pt;
+      color: #000;
+      page-break-after: avoid;
+    }
+    
+    h3 {
+      font-size: 14pt;
+      font-weight: bold;
+      margin-top: 12pt;
+      margin-bottom: 8pt;
+      color: #000;
+      page-break-after: avoid;
+    }
+    
+    /* 段落样式 */
+    p {
+      margin-top: 8pt;
+      margin-bottom: 8pt;
+      line-height: 1.6;
+      color: #000;
+    }
+    
+    /* 列表样式 */
+    ul, ol {
+      margin-top: 8pt;
+      margin-bottom: 8pt;
+      padding-left: 30pt;
+    }
+    
+    li {
+      margin-top: 4pt;
+      margin-bottom: 4pt;
+      color: #000;
+    }
+    
+    /* 表格样式 */
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      margin: 12pt 0;
+      border: 1pt solid #d0d0d0;
+      page-break-inside: avoid;
+    }
+    
+    th, td {
+      border: 1pt solid #d0d0d0;
+      padding: 6pt;
+      text-align: left;
+      color: #000;
+    }
+    
+    th {
+      background-color: #f0f0f0;
+      font-weight: bold;
+    }
+    
+    /* 强调文本 */
+    strong {
+      font-weight: bold;
+    }
+    
+    /* 链接样式 */
+    a {
+      color: #0000ff;
+      text-decoration: underline;
+    }
+    
+    /* 图片样式 */
+    img {
+      max-width: 100%;
+      height: auto;
+      page-break-inside: avoid;
+    }
+    
+    /* 避免在元素中间分页 */
+    p, li, div {
+      page-break-inside: avoid;
+    }
+  </style>
+</head>
+<body>
+${cleanedHtml}
+</body>
+</html>`;
+};
+
 const buildWordHtml = (contentHtml: string): string => {
   // 清理 HTML，移除可能导致问题的内联样式
   const cleanedHtml = cleanHtmlForWord(contentHtml);
@@ -467,22 +594,89 @@ export const useExport = (): UseExportReturn => {
         return;
       }
 
-      console.log('[PDF 导出] 开始导出（方法：浏览器原生打印 window.print）...', { 
-        method: 'window.print',
+      const title = extractTitle(htmlContent);
+      const fileName = generateFileName(title, 'pdf');
+
+      console.log('[PDF 导出] 开始导出（方法：Vercel API + puppeteer）...', { 
+        method: 'api/export-pdf',
+        fileName,
         contentLength: htmlContent.length
       });
 
-      // 使用浏览器原生打印功能，这是生成高清 PDF 的最佳实践
-      // 用户可以在打印预览中选择"另存为 PDF"
-      // 打印样式已在 index.html 的 @media print 中定义，会隐藏 .no-print 元素
-      window.print();
+      // 预处理：转换所有 blob URL 为 Base64（与 Word 共享同一套逻辑）
+      const { clone: processedClone, hasBlobUrls } = await preprocessDomForExport(element);
       
-      console.log('[PDF 导出] 已打开打印预览，用户可以选择"另存为 PDF"');
+      if (hasBlobUrls) {
+        console.log('[PDF 导出] 预处理完成：已转换 blob URL 图片为 Base64');
+      } else {
+        console.log('[PDF 导出] 预处理完成：未发现 blob URL，跳过转换步骤');
+      }
 
+      // 获取处理后的 HTML 内容
+      const processedHtml = processedClone.innerHTML;
+
+      // 构建完整的 HTML 文档（包含样式和编码声明）
+      const fullHtml = buildPdfHtml(processedHtml);
+
+      console.log('[PDF 导出] 准备发送到后端 API 生成 PDF 文档...', { 
+        htmlLength: fullHtml.length,
+        apiEndpoint: '/api/export-pdf'
+      });
+
+      // 调用 Vercel API 端点生成 PDF 文档
+      // 服务端使用 puppeteer 生成高质量的 PDF 文件
+      const response = await fetch('/api/export-pdf', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          htmlContent: fullHtml,
+          fileName: fileName, // 传递文件名，API 会处理 URL 编码
+        }),
+      });
+
+      if (!response.ok) {
+        // 尝试解析错误信息
+        let errorMessage = `HTTP ${response.status}`;
+        try {
+          const errorData = await response.json();
+          errorMessage = errorData.message || errorData.error || errorMessage;
+        } catch {
+          // 如果响应不是 JSON，使用状态文本
+          errorMessage = response.statusText || errorMessage;
+        }
+        throw new Error(errorMessage);
+      }
+
+      // 接收二进制流并触发下载
+      const blob = await response.blob();
+      
+      console.log('[PDF 导出] PDF 文档生成成功，开始下载...', { 
+        fileSize: blob.size,
+        fileName,
+        blobType: blob.type
+      });
+
+      // 使用原生下载方法
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName; // 浏览器会自动处理文件名编码
+      document.body.appendChild(a);
+      a.click();
+      
+      // 延迟清理，确保下载已开始
+      setTimeout(() => {
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }, 100);
+      
+      console.log('[PDF 导出] 导出成功', { method: 'api/export-pdf' });
     } catch (error: any) {
       console.error('[PDF 导出] 导出失败:', error);
       console.error('[PDF 导出] 错误详情:', {
-        method: 'window.print',
+        method: 'api/export-pdf',
         message: error.message,
         stack: error.stack,
         name: error.name,
