@@ -1,7 +1,5 @@
 import { useCallback, useState } from 'react';
 import html2pdf from 'html2pdf.js';
-import { asBlob } from 'html-docx-js-typescript';
-import { saveAs } from 'file-saver';
 
 // 缓存已转换的 blob URL，避免重复转换
 const blobUrlCache = new Map<string, string>();
@@ -518,8 +516,8 @@ export const useExport = (): UseExportReturn => {
       const title = extractTitle(htmlContent);
       const fileName = generateFileName(title, 'docx');
 
-      console.log('[Word 导出] 开始导出（方法：html-docx-js-typescript asBlob）...', { 
-        method: 'html-docx-js-typescript',
+      console.log('[Word 导出] 开始导出（方法：Vercel API + html-to-docx）...', { 
+        method: 'api/export-docx',
         fileName, 
         contentLength: htmlContent.length 
       });
@@ -539,69 +537,65 @@ export const useExport = (): UseExportReturn => {
       // 构建完整的 HTML 文档（包含样式和编码声明）
       const fullHtml = buildWordHtml(processedHtml);
 
-      console.log('[Word 导出] 准备转换为 Word 文档...', { 
+      console.log('[Word 导出] 准备发送到后端 API 生成 Word 文档...', { 
         htmlLength: fullHtml.length,
-        library: 'html-docx-js-typescript'
+        apiEndpoint: '/api/export-docx'
       });
 
-      // 转换为 Word 文档
-      // 优化配置：使用更标准的边距（约 2.5cm = 1440 twips）
-      const wordBlobResult = await asBlob(fullHtml, {
-        orientation: 'portrait' as const,
-        margins: {
-          top: 1440,    // 1 inch = 1440 twips (约 2.5cm)
-          right: 1440,
-          bottom: 1440,
-          left: 1440,
-          header: 720,  // 0.5 inch (约 1.25cm)
-          footer: 720,
-          gutter: 0,    // 装订线
+      // 调用 Vercel API 端点生成 Word 文档
+      // 服务端使用 html-to-docx 生成真正的 .docx 文件，兼容所有 Word 阅读器
+      const response = await fetch('/api/export-docx', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
         },
+        body: JSON.stringify({
+          htmlContent: fullHtml,
+          fileName: fileName, // 传递文件名，API 会处理 URL 编码
+        }),
       });
 
-      // 在浏览器环境中，asBlob 应该返回 Blob 类型
-      // 如果返回 Buffer（Node.js 环境），需要转换为 Blob
-      let wordBlob: Blob;
-      if (wordBlobResult instanceof Blob) {
-        wordBlob = wordBlobResult;
-      } else {
-        // 如果是 Buffer，先转换为 ArrayBuffer，再创建 Blob
-        const buffer = wordBlobResult as unknown as { buffer: ArrayBuffer; byteLength: number };
-        const arrayBuffer = buffer.buffer.slice(buffer.buffer.byteLength - buffer.byteLength, buffer.buffer.byteLength);
-        wordBlob = new Blob([arrayBuffer], { 
-          type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' 
-        });
+      if (!response.ok) {
+        // 尝试解析错误信息
+        let errorMessage = `HTTP ${response.status}`;
+        try {
+          const errorData = await response.json();
+          errorMessage = errorData.message || errorData.error || errorMessage;
+        } catch {
+          // 如果响应不是 JSON，使用状态文本
+          errorMessage = response.statusText || errorMessage;
+        }
+        throw new Error(errorMessage);
       }
 
-      // 验证生成的 blob 类型（调试用）
-      console.log('[Word 导出] Word 文档生成成功，开始下载...', { 
-        fileSize: wordBlob.size,
-        fileName,
-        blobType: wordBlob.type,
-        blobConstructor: wordBlob.constructor.name
-      });
-
-      // 验证：检查是否是真正的 .docx blob（应该是 application/vnd.openxmlformats-officedocument.wordprocessingml.document）
-      // 如果不是，说明库可能有问题，手动设置正确的 MIME 类型
-      if (!wordBlob.type || !wordBlob.type.includes('wordprocessingml')) {
-        console.warn('[Word 导出] 警告：生成的 blob 类型可能不正确:', wordBlob.type);
-        console.warn('[Word 导出] 尝试手动设置正确的 MIME 类型');
-        // 如果类型不正确，手动创建新的 Blob 并设置正确的 MIME 类型
-        const correctedBlob = new Blob([await wordBlob.arrayBuffer()], {
-          type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-        });
-        saveAs(correctedBlob, fileName);
-      } else {
-        // 使用 file-saver 库下载文件（确保正确的 MIME 类型和文件格式）
-        // html-docx-js-typescript 返回的是真正的 .docx Blob，file-saver 能正确处理
-        saveAs(wordBlob, fileName);
-      }
+      // 接收二进制流并触发下载
+      const blob = await response.blob();
       
-      console.log('[Word 导出] 导出成功', { method: 'html-docx-js-typescript' });
+      console.log('[Word 导出] Word 文档生成成功，开始下载...', { 
+        fileSize: blob.size,
+        fileName,
+        blobType: blob.type
+      });
+
+      // 使用原生下载方法（file-saver 可能在某些环境下有问题）
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName; // 浏览器会自动处理文件名编码
+      document.body.appendChild(a);
+      a.click();
+      
+      // 延迟清理，确保下载已开始
+      setTimeout(() => {
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }, 100);
+      
+      console.log('[Word 导出] 导出成功', { method: 'api/export-docx' });
     } catch (error: any) {
       console.error('[Word 导出] 导出失败:', error);
       console.error('[Word 导出] 错误详情:', {
-        method: 'html-docx-js-typescript',
+        method: 'api/export-docx',
         message: error.message,
         stack: error.stack,
         name: error.name,

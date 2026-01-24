@@ -11,6 +11,10 @@
     "api/extract-audio.ts": {
       "memory": 2048,
       "maxDuration": 60
+    },
+    "api/export-docx.ts": {
+      "memory": 1024,
+      "maxDuration": 60
     }
   }
 }
