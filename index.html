@@ -5,36 +5,120 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>MinuteMaster AI</title>
     <style>
-      /* Print styles for PDF generation */
+      /* 打印/导出 PDF 时的专用样式 */
       @media print {
         @page {
           margin: 20mm;
+          size: A4;
         }
-        body {
-          background-color: white;
-          color: black;
-        }
+        
+        /* 隐藏所有带有 'no-print' 类的元素（比如按钮、侧边栏、顶部导航） */
         .no-print {
           display: none !important;
         }
-        .print-only {
-          display: block !important;
-          width: 100%;
-          position: static;
-          overflow: visible;
-          height: auto;
+        
+        /* 移除页面背景色和阴影，让文档看起来更像文件 */
+        body, #root {
+          background: white !important;
+          box-shadow: none !important;
+          padding: 0 !important;
+          margin: 0 !important;
+          width: 100% !important;
+          height: auto !important;
+          overflow: visible !important;
         }
-        /* Ensure markdown content flows properly */
-        .markdown-content {
-          font-size: 12pt;
-          line-height: 1.5;
+        
+        /* 确保主内容区域正确显示 */
+        .main-content,
+        [class*="flex"],
+        [class*="max-w"] {
+          width: 100% !important;
+          max-width: 100% !important;
+          margin: 0 !important;
+          padding: 0 !important;
         }
-        h1 { font-size: 24pt; margin-bottom: 0.5em; }
-        h2 { font-size: 18pt; margin-top: 1em; margin-bottom: 0.5em; }
-        h3 { font-size: 14pt; margin-top: 1em; margin-bottom: 0.5em; }
-        p { margin-bottom: 0.8em; }
-        ul, ol { margin-bottom: 0.8em; padding-left: 1.5em; }
-        li { margin-bottom: 0.3em; }
+        
+        /* 确保编辑器内容区域正确显示 */
+        [contenteditable="true"],
+        .prose {
+          width: 100% !important;
+          max-width: 100% !important;
+          padding: 20px !important;
+          margin: 0 !important;
+          background: white !important;
+          box-shadow: none !important;
+          border: none !important;
+          overflow: visible !important;
+          height: auto !important;
+        }
+        
+        /* 强制打印背景图形（如果需要保留颜色块） */
+        * {
+          -webkit-print-color-adjust: exact !important;
+          print-color-adjust: exact !important;
+        }
+        
+        /* 确保 Tailwind Typography 样式在打印时正确显示 */
+        .prose h1 {
+          font-size: 24pt !important;
+          margin-top: 20pt !important;
+          margin-bottom: 12pt !important;
+          font-weight: bold !important;
+          border-bottom: 1px solid #e2e8f0 !important;
+          padding-bottom: 8pt !important;
+        }
+        
+        .prose h2 {
+          font-size: 18pt !important;
+          margin-top: 16pt !important;
+          margin-bottom: 10pt !important;
+          font-weight: bold !important;
+        }
+        
+        .prose h3 {
+          font-size: 14pt !important;
+          margin-top: 12pt !important;
+          margin-bottom: 8pt !important;
+          font-weight: bold !important;
+        }
+        
+        .prose p {
+          margin-top: 8pt !important;
+          margin-bottom: 8pt !important;
+          line-height: 1.6 !important;
+        }
+        
+        .prose ul, .prose ol {
+          margin-top: 8pt !important;
+          margin-bottom: 8pt !important;
+          padding-left: 30px !important;
+        }
+        
+        .prose li {
+          margin-top: 4pt !important;
+          margin-bottom: 4pt !important;
+        }
+        
+        .prose table {
+          width: 100% !important;
+          border-collapse: collapse !important;
+          margin: 12pt 0 !important;
+        }
+        
+        .prose th, .prose td {
+          border: 1px solid #cbd5e1 !important;
+          padding: 8pt !important;
+          text-align: left !important;
+        }
+        
+        .prose th {
+          background-color: #f1f5f9 !important;
+          font-weight: bold !important;
+        }
+        
+        .prose strong {
+          font-weight: bold !important;
+        }
       }
     </style>
   <!-- importmap 在开发环境中不需要，Vite 会自动处理 npm 安装的依赖 -->

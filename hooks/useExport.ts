@@ -254,70 +254,183 @@ const generateFileName = (title: string, extension: 'pdf' | 'docx'): string => {
 };
 
 /**
+ * 清理 HTML 内容，移除可能导致 Word 导出问题的内联样式和属性
+ * 
+ * 优化策略：
+ * 1. 移除所有内联 style 属性（样式统一在 <style> 标签中管理）
+ * 2. 移除 class 属性（Word 不支持外部 CSS 类）
+ * 3. 移除不必要的 data-* 属性
+ * 4. 移除 <script> 标签（Word 不需要）
+ * 
+ * 这样做的原因：
+ * - html-docx-js-typescript 使用 altchunks 功能，Word 对复杂 CSS 支持有限
+ * - 内联样式可能导致格式错乱
+ * - 统一的 <style> 标签样式更可靠
+ */
+const cleanHtmlForWord = (html: string): string => {
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(html, 'text/html');
+  
+  // 移除所有内联 style 属性（Word 对复杂 CSS 支持有限）
+  // 样式将通过 <style> 标签统一管理
+  const allElements = doc.querySelectorAll('*');
+  allElements.forEach((el) => {
+    const htmlEl = el as HTMLElement;
+    
+    // 移除所有内联 style 属性（样式已在 <style> 标签中定义）
+    htmlEl.removeAttribute('style');
+    
+    // 移除 class 属性（Word 不支持外部 CSS 类）
+    htmlEl.removeAttribute('class');
+    htmlEl.removeAttribute('className');
+    
+    // 移除可能导致问题的 data-* 属性（保留必要的，如 data-src）
+    const dataAttributes = Array.from(htmlEl.attributes)
+      .filter(attr => attr.name.startsWith('data-') && attr.name !== 'data-src');
+    dataAttributes.forEach(attr => htmlEl.removeAttribute(attr.name));
+    
+    // 清理空属性
+    if (htmlEl.hasAttribute('id') && !htmlEl.getAttribute('id')) {
+      htmlEl.removeAttribute('id');
+    }
+  });
+  
+  // 移除空的 <style> 标签（如果有）
+  const styleTags = doc.querySelectorAll('style');
+  styleTags.forEach(style => {
+    if (!style.textContent || style.textContent.trim().length === 0) {
+      style.remove();
+    }
+  });
+  
+  // 移除 <script> 标签（Word 不需要）
+  const scriptTags = doc.querySelectorAll('script');
+  scriptTags.forEach(script => script.remove());
+  
+  return doc.body.innerHTML;
+};
+
+/**
  * 为 Word 导出构建完整的 HTML 文档（包含样式）
+ * 
+ * 优化策略：
+ * 1. 使用 Word 兼容的 CSS 属性（移除 border-radius、hover 等）
+ * 2. 简化颜色值（使用 black、#0000ff 等简单值）
+ * 3. 使用 pt 单位（Word 标准单位）
+ * 4. 添加 Word 命名空间声明（提高兼容性）
+ * 5. 移除可能导致问题的复杂样式
+ * 
+ * 参考：html-docx-js-typescript 使用 altchunks，需要完整的 HTML 文档结构
  */
 const buildWordHtml = (contentHtml: string): string => {
+  // 清理 HTML，移除可能导致问题的内联样式
+  const cleanedHtml = cleanHtmlForWord(contentHtml);
+  
   return `<!DOCTYPE html>
-<html>
+<html xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns:m="http://schemas.microsoft.com/office/2004/12/omml" xmlns="http://www.w3.org/1999/xhtml">
 <head>
   <meta charset="utf-8">
+  <meta name="ProgId" content="Word.Document">
+  <meta name="Generator" content="Microsoft Word">
+  <meta name="Originator" content="Microsoft Word">
   <style>
+    /* 基础样式 - Word 兼容 */
     body {
       font-family: "Microsoft YaHei", "SimSun", Arial, sans-serif;
       font-size: 12pt;
       line-height: 1.6;
-      color: #000;
-      margin: 20px;
+      color: black;
+      margin: 0;
+      padding: 20px;
     }
+    
+    /* 标题样式 - 简化，移除不兼容的属性 */
     h1 {
+      font-size: 24pt;
+      font-weight: bold;
+      margin-top: 20pt;
+      margin-bottom: 12pt;
+      color: black;
+      /* 移除 border-bottom，Word 可能不支持 */
+    }
+    
+    h2 {
       font-size: 18pt;
       font-weight: bold;
-      margin-top: 20px;
-      margin-bottom: 12px;
+      margin-top: 16pt;
+      margin-bottom: 10pt;
+      color: black;
     }
-    h2 {
-      font-size: 16pt;
-      font-weight: bold;
-      margin-top: 16px;
-      margin-bottom: 10px;
-    }
+    
     h3 {
       font-size: 14pt;
       font-weight: bold;
-      margin-top: 12px;
-      margin-bottom: 8px;
+      margin-top: 12pt;
+      margin-bottom: 8pt;
+      color: black;
     }
+    
+    /* 段落样式 */
     p {
-      margin: 8px 0;
+      margin-top: 8pt;
+      margin-bottom: 8pt;
+      line-height: 1.6;
+      color: black;
     }
+    
+    /* 列表样式 */
     ul, ol {
-      margin: 8px 0;
-      padding-left: 30px;
+      margin-top: 8pt;
+      margin-bottom: 8pt;
+      padding-left: 30pt;
     }
+    
     li {
-      margin: 4px 0;
+      margin-top: 4pt;
+      margin-bottom: 4pt;
+      color: black;
     }
+    
+    /* 表格样式 - 简化，使用 Word 兼容的属性 */
     table {
       border-collapse: collapse;
       width: 100%;
-      margin: 12px 0;
+      margin: 12pt 0;
+      border: 1pt solid #d0d0d0;
     }
+    
     th, td {
-      border: 1px solid #000;
-      padding: 8px;
+      border: 1pt solid #d0d0d0;
+      padding: 6pt;
       text-align: left;
+      color: black;
     }
+    
     th {
       background-color: #f0f0f0;
       font-weight: bold;
     }
+    
+    /* 强调文本 */
     strong {
       font-weight: bold;
+    }
+    
+    /* 链接样式 - 移除 hover（Word 不支持） */
+    a {
+      color: #0000ff;
+      text-decoration: underline;
+    }
+    
+    /* 图片样式 */
+    img {
+      max-width: 100%;
+      height: auto;
     }
   </style>
 </head>
 <body>
-${contentHtml}
+${cleanedHtml}
 </body>
 </html>`;
 };
@@ -355,128 +468,16 @@ export const useExport = (): UseExportReturn => {
         return;
       }
 
-      // 调试：检查内容是否包含转义的 HTML
-      const hasEscapedTags = htmlContent.includes('&lt;') || htmlContent.includes('&gt;');
-      if (hasEscapedTags) {
-        console.warn('⚠️ 警告：检测到转义的 HTML 标签，这可能导致 PDF 渲染失败');
-        console.warn('转义标签示例:', htmlContent.substring(0, 200));
-      }
-
-      const title = extractTitle(htmlContent);
-      const fileName = generateFileName(title, 'pdf');
-
-      console.log('开始 PDF 导出...', { 
-        fileName, 
-        contentLength: htmlContent.length,
-        hasEscapedTags,
-        elementOffsetWidth: element.offsetWidth,
-        elementOffsetHeight: element.offsetHeight
+      console.log('开始 PDF 导出（使用原生打印）...', { 
+        contentLength: htmlContent.length
       });
 
-      // 预处理：转换所有 blob URL 为 Base64
-      console.log('预处理 DOM：转换 blob URL 图片...');
-      const processedClone = await preprocessDomForExport(element);
+      // 使用浏览器原生打印功能，这是生成高清 PDF 的最佳实践
+      // 用户可以在打印预览中选择"另存为 PDF"
+      // 打印样式已在 index.html 的 @media print 中定义，会隐藏 .no-print 元素
+      window.print();
       
-      // 调试：检查处理后的内容
-      const processedHtml = processedClone.innerHTML;
-      console.log('预处理后的内容长度:', processedHtml.length);
-      if (processedHtml.trim().length === 0) {
-        console.error('❌ 错误：预处理后的内容为空！');
-        alert('导出失败：预处理后的内容为空，请检查内容格式');
-        setIsExporting(false);
-        return;
-      }
-
-      // 配置 html2pdf 选项
-      const options = {
-        margin: [10, 10, 10, 10], // [top, right, bottom, left]
-        filename: fileName,
-        image: { type: 'jpeg', quality: 0.98 },
-        html2canvas: {
-          scale: 2, // 提高清晰度
-          useCORS: true, // 允许跨域资源（关键：处理外部图片的 CORS 问题）
-          allowTaint: false, // 不允许污染 canvas（安全）
-          logging: true, // 开启日志（便于调试图片跨域问题）
-          onclone: (clonedDoc: Document) => {
-            // 移除打印时不需要的元素
-            const noPrintElements = clonedDoc.querySelectorAll('.no-print');
-            noPrintElements.forEach(el => el.remove());
-          },
-        },
-        jsPDF: {
-          unit: 'mm',
-          format: 'a4',
-          orientation: 'portrait',
-        },
-      };
-
-      console.log('开始生成 PDF...');
-
-      // html2canvas 需要元素在 DOM 中且可见才能正确渲染
-      // 使用 visibility 和 position 来隐藏元素，而不是使用负坐标（可能导致渲染失败）
-      const originalParent = element.parentElement;
-      const originalNextSibling = element.nextSibling;
-      const originalStyles = {
-        position: processedClone.style.position,
-        left: processedClone.style.left,
-        top: processedClone.style.top,
-        visibility: processedClone.style.visibility,
-        width: processedClone.style.width,
-        height: processedClone.style.height,
-      };
-      
-      // 设置样式：保持在原位置但不可见，确保 html2canvas 能正确渲染
-      processedClone.style.position = 'absolute';
-      processedClone.style.left = '0';
-      processedClone.style.top = '0';
-      processedClone.style.visibility = 'hidden';
-      processedClone.style.width = element.offsetWidth + 'px';
-      processedClone.style.height = 'auto';
-      document.body.appendChild(processedClone);
-
-      try {
-        // 使用 outputPdf('blob') 替代 save()，避免 html2pdf.js 内部生成 blob URL
-        // 这样可以完全控制下载过程，避免混合内容问题
-        const pdfBlob = await html2pdf()
-          .set(options)
-          .from(processedClone)
-          .outputPdf('blob') as Blob;
-        
-        console.log('PDF 生成成功，开始下载...', { blobSize: pdfBlob.size });
-        
-        // 验证 PDF 大小，如果太小可能是渲染失败
-        if (pdfBlob.size < 1000) {
-          console.warn('⚠️ PDF 文件大小异常小，可能是渲染失败', { blobSize: pdfBlob.size });
-        }
-        
-        // 使用原生下载方法（避免 file-saver 和 html2pdf.js 内部的 blob URL）
-        const url = URL.createObjectURL(pdfBlob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = fileName;
-        document.body.appendChild(a);
-        a.click();
-        
-        // 延迟清理，确保下载已开始
-        setTimeout(() => {
-          document.body.removeChild(a);
-          URL.revokeObjectURL(url);
-        }, 100);
-        
-        console.log('PDF 导出成功');
-      } finally {
-        // 恢复原始样式（如果元素还在 DOM 中）
-        if (processedClone.parentElement) {
-          Object.entries(originalStyles).forEach(([key, value]) => {
-            if (value) {
-              (processedClone.style as any)[key] = value;
-            } else {
-              (processedClone.style as any).removeProperty(key);
-            }
-          });
-          document.body.removeChild(processedClone);
-        }
-      }
+      console.log('PDF 导出：已打开打印预览，用户可以选择"另存为 PDF"');
 
     } catch (error: any) {
       console.error('PDF 导出失败:', error);
@@ -529,13 +530,17 @@ export const useExport = (): UseExportReturn => {
       console.log('准备转换为 Word 文档...', { htmlLength: fullHtml.length });
 
       // 转换为 Word 文档
+      // 优化配置：使用更标准的边距（约 2.5cm = 1440 twips）
       const blob = await asBlob(fullHtml, {
-        orientation: 'portrait',
+        orientation: 'portrait' as const,
         margins: {
-          top: 1440, // 1 inch = 1440 twips
+          top: 1440,    // 1 inch = 1440 twips (约 2.5cm)
           right: 1440,
           bottom: 1440,
           left: 1440,
+          header: 720,  // 0.5 inch (约 1.25cm)
+          footer: 720,
+          gutter: 0,    // 装订线
         },
       });
 
