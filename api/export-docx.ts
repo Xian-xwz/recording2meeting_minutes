@@ -92,7 +92,10 @@ export default async function handler(
     res.setHeader('Content-Length', fileBuffer.length.toString());
     
     // 4. 返回二进制流
-    res.send(fileBuffer);
+    // 重要：使用 res.end() 而不是 res.send() 来确保二进制数据不被序列化
+    // res.send() 可能会将 Buffer 序列化为字符串，导致前端无法正确解析
+    const nodeBuffer = Buffer.isBuffer(fileBuffer) ? fileBuffer : Buffer.from(fileBuffer);
+    res.end(nodeBuffer);
     console.log('[Word 导出 API] Word 文档已发送给客户端');
 
   } catch (error: any) {

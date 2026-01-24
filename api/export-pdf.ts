@@ -125,6 +125,8 @@ export default async function handler(
       }
 
       // 4. 返回文件流
+      // 重要：使用 res.end() 而不是 res.send() 来确保二进制数据不被序列化
+      // res.send() 可能会将 Buffer 序列化为字符串，导致前端无法正确解析
       res.setHeader('Content-Type', 'application/pdf');
       
       // 优先使用传入的 fileName，否则使用 title
@@ -133,7 +135,9 @@ export default async function handler(
       res.setHeader('Content-Disposition', `attachment; filename="${encodedFilename}"; filename*=UTF-8''${encodedFilename}`);
       res.setHeader('Content-Length', pdfBuffer.length.toString());
       
-      res.send(pdfBuffer);
+      // 确保是 Node.js Buffer 类型，然后使用 res.end() 发送二进制数据
+      const nodeBuffer = Buffer.isBuffer(pdfBuffer) ? pdfBuffer : Buffer.from(pdfBuffer);
+      res.end(nodeBuffer);
 
     } finally {
       // 确保关闭浏览器，释放资源
