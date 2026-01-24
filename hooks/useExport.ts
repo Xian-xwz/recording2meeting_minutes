@@ -355,14 +355,37 @@ export const useExport = (): UseExportReturn => {
         return;
       }
 
+      // 调试：检查内容是否包含转义的 HTML
+      const hasEscapedTags = htmlContent.includes('&lt;') || htmlContent.includes('&gt;');
+      if (hasEscapedTags) {
+        console.warn('⚠️ 警告：检测到转义的 HTML 标签，这可能导致 PDF 渲染失败');
+        console.warn('转义标签示例:', htmlContent.substring(0, 200));
+      }
+
       const title = extractTitle(htmlContent);
       const fileName = generateFileName(title, 'pdf');
 
-      console.log('开始 PDF 导出...', { fileName, contentLength: htmlContent.length });
+      console.log('开始 PDF 导出...', { 
+        fileName, 
+        contentLength: htmlContent.length,
+        hasEscapedTags,
+        elementOffsetWidth: element.offsetWidth,
+        elementOffsetHeight: element.offsetHeight
+      });
 
       // 预处理：转换所有 blob URL 为 Base64
       console.log('预处理 DOM：转换 blob URL 图片...');
       const processedClone = await preprocessDomForExport(element);
+      
+      // 调试：检查处理后的内容
+      const processedHtml = processedClone.innerHTML;
+      console.log('预处理后的内容长度:', processedHtml.length);
+      if (processedHtml.trim().length === 0) {
+        console.error('❌ 错误：预处理后的内容为空！');
+        alert('导出失败：预处理后的内容为空，请检查内容格式');
+        setIsExporting(false);
+        return;
+      }
 
       // 配置 html2pdf 选项
       const options = {
@@ -389,13 +412,26 @@ export const useExport = (): UseExportReturn => {
 
       console.log('开始生成 PDF...');
 
-      // html2canvas 需要元素在 DOM 中才能正确渲染
-      // 临时添加到文档中（使用绝对定位隐藏，避免影响页面布局）
+      // html2canvas 需要元素在 DOM 中且可见才能正确渲染
+      // 使用 visibility 和 position 来隐藏元素，而不是使用负坐标（可能导致渲染失败）
       const originalParent = element.parentElement;
       const originalNextSibling = element.nextSibling;
+      const originalStyles = {
+        position: processedClone.style.position,
+        left: processedClone.style.left,
+        top: processedClone.style.top,
+        visibility: processedClone.style.visibility,
+        width: processedClone.style.width,
+        height: processedClone.style.height,
+      };
+      
+      // 设置样式：保持在原位置但不可见，确保 html2canvas 能正确渲染
       processedClone.style.position = 'absolute';
-      processedClone.style.left = '-9999px';
-      processedClone.style.top = '-9999px';
+      processedClone.style.left = '0';
+      processedClone.style.top = '0';
+      processedClone.style.visibility = 'hidden';
+      processedClone.style.width = element.offsetWidth + 'px';
+      processedClone.style.height = 'auto';
       document.body.appendChild(processedClone);
 
       try {
@@ -407,6 +443,11 @@ export const useExport = (): UseExportReturn => {
           .outputPdf('blob') as Blob;
         
         console.log('PDF 生成成功，开始下载...', { blobSize: pdfBlob.size });
+        
+        // 验证 PDF 大小，如果太小可能是渲染失败
+        if (pdfBlob.size < 1000) {
+          console.warn('⚠️ PDF 文件大小异常小，可能是渲染失败', { blobSize: pdfBlob.size });
+        }
         
         // 使用原生下载方法（避免 file-saver 和 html2pdf.js 内部的 blob URL）
         const url = URL.createObjectURL(pdfBlob);
@@ -424,9 +465,16 @@ export const useExport = (): UseExportReturn => {
         
         console.log('PDF 导出成功');
       } finally {
-        // 清理：移除临时添加的克隆节点
+        // 恢复原始样式（如果元素还在 DOM 中）
         if (processedClone.parentElement) {
-          processedClone.parentElement.removeChild(processedClone);
+          Object.entries(originalStyles).forEach(([key, value]) => {
+            if (value) {
+              (processedClone.style as any)[key] = value;
+            } else {
+              (processedClone.style as any).removeProperty(key);
+            }
+          });
+          document.body.removeChild(processedClone);
         }
       }
 
