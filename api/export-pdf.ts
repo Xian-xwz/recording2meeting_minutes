@@ -87,10 +87,26 @@ export default async function handler(
       const page = await browser.newPage();
 
       // 2. 设置页面内容
-      // 这里的 CSS 是为了让 PDF 排版更好看
-      await page.setContent(htmlContent, { waitUntil: 'networkidle0' });
+      // 重要：page.setContent() 不支持 waitUntil 参数
+      // 使用 page.goto() 配合 data URL 来确保内容完全加载
+      const dataUrl = `data:text/html;charset=utf-8,${encodeURIComponent(htmlContent)}`;
+      console.log('[PDF 导出 API] 开始加载 HTML 内容...');
+      await page.goto(dataUrl, { 
+        waitUntil: 'networkidle0',
+        timeout: 30000 // 30 秒超时
+      });
+      console.log('[PDF 导出 API] HTML 内容加载完成');
 
-      // 3. 生成 PDF
+      // 3. 等待字体加载完成（确保中文字体正确渲染）
+      // document.fonts.ready 确保所有字体都已加载
+      console.log('[PDF 导出 API] 等待字体加载...');
+      await page.evaluateHandle('document.fonts.ready');
+      // 额外等待一小段时间，确保渲染完成（特别是 Google Fonts）
+      // 注意：page.waitForTimeout 在新版 Puppeteer 中已移除，使用 Node.js setTimeout
+      await new Promise(resolve => setTimeout(resolve, 1000)); // 等待 1 秒，确保 Google Fonts 加载完成
+      console.log('[PDF 导出 API] 字体加载完成，开始生成 PDF');
+
+      // 4. 生成 PDF
       const pdfBuffer = await page.pdf({
         format: 'A4',
         printBackground: true, // 保留背景色
@@ -103,7 +119,7 @@ export default async function handler(
         displayHeaderFooter: true,
         // 自定义页脚（显示页码）
         footerTemplate: `
-          <div style="font-size: 10px; text-align: center; width: 100%; color: #999;">
+          <div style="font-size: 10px; text-align: center; width: 100%; color: #999; font-family: Arial, sans-serif;">
             <span class="pageNumber"></span> / <span class="totalPages"></span>
           </div>
         `,

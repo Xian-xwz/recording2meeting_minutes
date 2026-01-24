@@ -323,17 +323,46 @@ const cleanHtmlForWord = (html: string): string => {
  * 库会自动将 HTML 转换为真正的 .docx 二进制格式（ZIP 压缩包）
  */
 /**
+ * 清理 HTML 内容，用于 PDF 导出
+ * 
+ * PDF 导出策略（与 Word 不同）：
+ * 1. 保留内联样式（Puppeteer 可以正确处理）
+ * 2. 只移除 <script> 标签（避免执行 JavaScript）
+ * 3. 保留 class 属性（CSS 样式可能需要）
+ * 4. 保留 data-* 属性（可能包含重要信息）
+ * 
+ * 这样做的原因：
+ * - Puppeteer 使用真实浏览器渲染，支持完整的 CSS
+ * - 内联样式有助于保持原始格式
+ * - 过度清理可能导致样式丢失
+ */
+const cleanHtmlForPdf = (html: string): string => {
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(html, 'text/html');
+  
+  // 只移除 <script> 标签（避免执行 JavaScript，PDF 不需要）
+  const scriptTags = doc.querySelectorAll('script');
+  scriptTags.forEach(script => script.remove());
+  
+  return doc.body.innerHTML;
+};
+
+/**
  * 构建 PDF 导出的完整 HTML 文档
  */
 const buildPdfHtml = (contentHtml: string): string => {
-  // 清理 HTML，移除可能导致问题的内联样式
-  const cleanedHtml = cleanHtmlForWord(contentHtml);
+  // 清理 HTML（PDF 导出不需要过度清理）
+  const cleanedHtml = cleanHtmlForPdf(contentHtml);
   
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- 引入 Google Fonts 的 Noto Sans SC（支持中文） -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;700&display=swap" rel="stylesheet">
   <style>
     /* PDF 导出样式 */
     @page {
@@ -342,7 +371,9 @@ const buildPdfHtml = (contentHtml: string): string => {
     }
     
     body {
-      font-family: "Microsoft YaHei", "SimSun", Arial, sans-serif;
+      /* 优先使用 Noto Sans SC（Google Fonts），支持中文 */
+      /* 如果字体加载失败，回退到系统字体 */
+      font-family: "Noto Sans SC", "Microsoft YaHei", "SimSun", Arial, sans-serif;
       font-size: 12pt;
       line-height: 1.6;
       color: #000;
