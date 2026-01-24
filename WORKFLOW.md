@@ -6,7 +6,7 @@
 
 ### 核心原则
 
-1. **客户端直传 (Client Upload)**: 浏览器直接将文件上传到 Vercel Blob，绕过 Function 的 4.5MB 限制
+1. **客户端直传 (Client Upload)**: 浏览器直接将文件上传到阿里云 OSS，绕过 Function 的 4.5MB 限制
 2. **快速返回 (Fast Response)**: Function 只负责提交任务，立即返回 `task_id`，不等待结果
 3. **前端轮询 (Client Polling)**: 前端定期查询任务状态，直到完成
 4. **分离处理 (Separation)**: 查询状态和生成纪要分离为两个独立 API，避免超时风险
@@ -14,7 +14,8 @@
 
 ### 设计依据
 
-- **Vercel Blob Client Upload**: 依据 [Vercel Blob Client Upload 官方文档](https://vercel.com/docs/storage/vercel-blob/client-upload)
+- **阿里云 OSS Browser.js SDK**: 依据 [阿里云 OSS Browser.js SDK 官方文档](https://help.aliyun.com/zh/oss/developer-reference/upload-objects-17/)
+- **阿里云 OSS 客户端直传**: 依据 [Web端直传实践](https://help.aliyun.com/zh/oss/user-guide/client-direct-transmission/)
 - **Vercel Functions 限制**: 依据 [Vercel Functions Limits](https://vercel.com/docs/functions/limitations)
 - **DashScope ASR REST API**: 依据阿里云 DashScope 官方 API 文档
 - **Qwen-max**: 使用 OpenAI 兼容接口，baseURL: `https://dashscope.aliyuncs.com/compatible-mode/v1`
@@ -33,10 +34,10 @@
        │
        ▼
 ┌─────────────────────────────────────┐
-│  步骤 1: 客户端直传到 Vercel Blob    │
-│  - 使用 @vercel/blob/client          │
+│  步骤 1: 客户端直传到阿里云 OSS      │
+│  - 使用 ali-oss Browser.js SDK       │
 │  - 文件不经过 Function               │
-│  - 获得 file_url                     │
+│  - 获得 file_url (OSS URL)           │
 └──────┬──────────────────────────────┘
        │
        ▼
@@ -78,9 +79,9 @@
        │
        ▼
 ┌─────────────────────────────────────┐
-│  步骤 0: 客户端直传到 Vercel Blob   │
-│  - 使用 @vercel/blob/client          │
-│  - 获得 video_url                    │
+│  步骤 0: 客户端直传到阿里云 OSS     │
+│  - 使用 ali-oss Browser.js SDK       │
+│  - 获得 video_url (OSS URL)          │
 └──────┬──────────────────────────────┘
        │
        ▼
@@ -103,14 +104,14 @@
 ### 流程说明
 
 #### 音频文件处理
-1. **文件上传**: 前端使用 `@vercel/blob/client` 直接上传到 Blob，获得 `file_url`
+1. **文件上传**: 前端使用 `ali-oss` Browser.js SDK 直接上传到 OSS，获得 `file_url`（格式：`https://creatabuk.oss-cn-hongkong.aliyuncs.com/...`）
 2. **提交任务**: 前端将 `file_url` 发送到后端，后端调用 DashScope 异步 API，立即返回 `task_id`
 3. **轮询状态**: 前端每 3 秒查询一次任务状态，后端负责下载并解析 `transcription_url` 的 JSON，返回纯文本 `transcript`
 4. **生成纪要**: 用户确认转录文本后，前端调用 Qwen-max API 生成会议纪要
 
 #### 视频文件处理
-1. **视频上传**: 前端使用 `@vercel/blob/client` 直接上传视频到 Blob，获得 `video_url`
-2. **音频提取**: 前端调用 `/api/extract-audio`，后端使用 FFmpeg 提取音频轨道，上传到 Blob，返回 `audio_url`
+1. **视频上传**: 前端使用 `ali-oss` Browser.js SDK 直接上传视频到 OSS，获得 `video_url`（格式：`https://creatabuk.oss-cn-hongkong.aliyuncs.com/...`）
+2. **音频提取**: 前端调用 `/api/extract-audio`，后端从 OSS 下载视频，使用 FFmpeg 提取音频轨道，上传到 OSS，返回 `audio_url`
 3. **后续流程**: 从 `audio_url` 开始，按照音频文件处理流程（步骤 2-4）继续
 
 **关键设计**: 
@@ -123,12 +124,13 @@
 
 | 组件 | 技术 | 说明 | 依据 |
 |------|------|------|------|
-| **前端上传** | `@vercel/blob/client` | 客户端直传 SDK | [Vercel Blob Client Upload](https://vercel.com/docs/storage/vercel-blob/client-upload) |
+| **前端上传** | `ali-oss` Browser.js SDK | 客户端直传 SDK | [阿里云 OSS Browser.js SDK](https://help.aliyun.com/zh/oss/developer-reference/upload-objects-17/) |
 | **后端 API** | Vercel Functions (TypeScript) | Serverless 函数 | [Vercel Functions](https://vercel.com/docs/functions) |
+| **后端 OSS** | `ali-oss` Node.js SDK | OSS 服务端操作（下载、上传） | [阿里云 OSS Node.js SDK](https://help.aliyun.com/zh/oss/developer-reference/node-js) |
 | **音频提取** | FFmpeg + `ffmpeg-static` | 从视频中提取音频轨道 | [FFmpeg on Vercel](https://github.com/vercel-labs/ffmpeg-on-vercel) |
 | **语音识别** | DashScope REST API | Qwen ASR 模型（paraformer-v2） | DashScope 官方 API 文档 |
 | **文本生成** | `openai` npm 包 | Qwen-max 模型 | OpenAI 兼容接口 |
-| **存储** | Vercel Blob Storage | 临时文件存储 | [Vercel Blob](https://vercel.com/docs/storage/vercel-blob) |
+| **存储** | 阿里云 OSS | 文件存储（Bucket: creatabuk, Region: oss-cn-hongkong） | [阿里云 OSS](https://help.aliyun.com/product/31815.html) |
 
 ---
 
@@ -141,23 +143,23 @@
 **请求**:
 ```json
 {
-  "video_url": "https://xxx.vercel-storage.com/video.mp4"
+  "video_url": "https://creatabuk.oss-cn-hongkong.aliyuncs.com/video.mp4"
 }
 ```
 
 **响应**:
 ```json
 {
-  "audio_url": "https://xxx.vercel-storage.com/audio.mp3",
+  "audio_url": "https://creatabuk.oss-cn-hongkong.aliyuncs.com/audio.mp3",
   "message": "音频提取成功"
 }
 ```
 
 **实现**: 
-1. 从 Blob 下载视频文件到 `/tmp`
+1. 使用 OSS Node.js SDK 从 OSS 下载视频文件到 `/tmp`
 2. 使用 FFmpeg 提取音频轨道（MP3 格式）
-3. 将提取的音频上传到 Blob
-4. 返回音频 URL
+3. 使用 OSS Node.js SDK 将提取的音频上传到 OSS
+4. 返回音频 URL（OSS URL）
 
 **限制**:
 - 视频文件大小：建议 <100MB（受 Vercel Function 执行时间限制）
@@ -170,12 +172,12 @@
 
 ### 2. POST /api/transcribe-submit
 
-**职责**: 接收 Blob URL，提交 DashScope 异步转录任务
+**职责**: 接收 OSS URL，提交 DashScope 异步转录任务
 
 **请求**:
 ```json
 {
-  "file_url": "https://xxx.vercel-storage.com/audio.mp3",
+  "file_url": "https://creatabuk.oss-cn-hongkong.aliyuncs.com/audio.mp3",
   "language": "zh-CN"
 }
 ```
@@ -248,6 +250,119 @@
 
 ---
 
+## 阿里云 OSS 配置
+
+### OSS 基本信息
+
+- **Bucket 名称**: `creatabuk`
+- **Region**: `oss-cn-hongkong`
+- **Endpoint**: `https://oss-cn-hongkong.aliyuncs.com`
+- **访问凭证**: AccessKey ID 和 AccessKey Secret
+
+### CORS 配置（必需）
+
+在阿里云 OSS 控制台配置跨域规则，否则浏览器无法上传文件。
+
+**配置步骤**:
+1. 登录 [阿里云 OSS 控制台](https://oss.console.aliyun.com/)
+2. 选择 Bucket `creatabuk`
+3. 进入 **权限管理** → **跨域设置 (CORS)**
+4. 点击 **创建规则**，配置如下：
+
+**CORS 规则配置**:
+- **来源 (Allowed Origins)**: 
+  - 生产环境: `https://your-domain.com`
+  - 开发环境: `http://localhost:3000`, `http://localhost:5173`（Vite 默认端口）
+  - 支持多个来源，每行一个
+- **允许 Methods**: `PUT`, `POST`, `GET`, `HEAD`, `DELETE`
+- **允许 Headers**: `*`（允许所有）或 `Content-Type`, `x-oss-*`, `Authorization`
+- **暴露 Headers**: `ETag`, `x-oss-request-id`, `x-oss-version-id`
+- **缓存时间 (Max Age)**: `3600`（秒）
+
+**示例配置**:
+```
+来源: *
+允许 Methods: PUT, POST, GET, HEAD, DELETE
+允许 Headers: *
+暴露 Headers: ETag, x-oss-request-id
+缓存时间: 3600
+```
+
+### 安全配置建议
+
+#### 方案 A：使用 AccessKey（开发环境，不推荐生产）
+
+**优点**: 配置简单，快速上手  
+**缺点**: AccessKey 长期有效，一旦泄露风险高
+
+**配置**:
+- 前端直接使用 AccessKey ID 和 AccessKey Secret 初始化 OSS 客户端
+- 确保 AccessKey 只配置在环境变量中，不要提交到 Git
+
+#### 方案 B：使用 STS 临时凭证（生产环境推荐）
+
+**优点**: 临时凭证，有效期短（1-12小时），安全性高  
+**缺点**: 需要后端提供 STS 接口
+
+**实现步骤**:
+1. **创建 RAM 角色**（在阿里云 RAM 控制台）:
+   - 角色名称: `oss-upload-role`
+   - 信任实体: 当前账号
+   - 权限策略: 授予 OSS 读写权限（`AliyunOSSFullAccess` 或自定义策略）
+
+2. **后端创建 STS 接口** (`api/oss-sts.ts`):
+   ```typescript
+   // 使用阿里云 STS SDK 生成临时凭证
+   // 返回: { AccessKeyId, AccessKeySecret, SecurityToken, Expiration }
+   ```
+
+3. **前端获取临时凭证**:
+   - 调用 `GET /api/oss-sts` 获取临时凭证
+   - 使用临时凭证初始化 OSS 客户端
+   - 凭证过期后重新获取
+
+**STS 接口示例**:
+```typescript
+// api/oss-sts.ts
+import STS from '@alicloud/sts-sdk';
+
+export default async function handler(req, res) {
+  const sts = new STS({
+    accessKeyId: process.env.OSS_ACCESS_KEY_ID,
+    accessKeySecret: process.env.OSS_ACCESS_KEY_SECRET,
+  });
+
+  const result = await sts.assumeRole({
+    RoleArn: 'acs:ram::123456789012:role/oss-upload-role',
+    RoleSessionName: 'web-upload-session',
+    DurationSeconds: 3600, // 1 小时
+  });
+
+  return res.json({
+    AccessKeyId: result.Credentials.AccessKeyId,
+    AccessKeySecret: result.Credentials.AccessKeySecret,
+    SecurityToken: result.Credentials.SecurityToken,
+    Expiration: result.Credentials.Expiration,
+  });
+}
+```
+
+### Bucket 权限配置
+
+**推荐配置**:
+- **读写权限**: 私有（Private）
+- **文件访问**: 通过预签名 URL 或 STS 临时凭证访问
+- **如果使用公共读**: 设置 `public-read`，但注意文件 URL 会暴露
+
+### 文件路径和命名
+
+**推荐策略**:
+- **路径前缀**: `uploads/audio/` 或 `uploads/video/`（按文件类型分类）
+- **文件命名**: 使用 UUID 或时间戳 + 随机字符串，避免文件名冲突
+- **示例**: `uploads/audio/20250122-abc123def456.mp3`
+
+---
+
 ## 详细实现
 
 ### 1. 视频音频提取 (Video Audio Extraction)
@@ -279,8 +394,8 @@ npm install --save-dev @types/fluent-ffmpeg
 需要在配置中声明 FFmpeg 二进制文件，具体参考 [FFmpeg on Vercel 示例](https://github.com/vercel-labs/ffmpeg-on-vercel)
 
 **Function 逻辑**:
-1. 接收 `{ video_url }` 请求
-2. 从 Blob 下载视频文件到 `/tmp/video-{timestamp}.mp4`
+1. 接收 `{ video_url }` 请求（OSS URL）
+2. 使用 OSS Node.js SDK 从 OSS 下载视频文件到 `/tmp/video-{timestamp}.mp4`
 3. 使用 FFmpeg 提取音频：
    ```typescript
    ffmpeg(videoPath)
@@ -289,54 +404,107 @@ npm install --save-dev @types/fluent-ffmpeg
      .audioBitrate(128)  // 设置比特率
      .save(audioPath)
    ```
-4. 将提取的音频上传到 Blob
+4. 使用 OSS Node.js SDK 将提取的音频上传到 OSS
 5. 清理临时文件
-6. 返回 `{ audio_url }`
+6. 返回 `{ audio_url }`（OSS URL）
 
 **限制与注意事项**:
 - **文件大小**: 建议视频文件 <100MB，避免 Function 超时
 - **执行时间**: Hobby 10秒，Pro 60秒（大视频可能超时）
 - **临时存储**: `/tmp` 最多 500MB
-- **异步处理**: 对于大视频（>100MB），可能需要先上传到 Blob，然后异步处理
+- **异步处理**: 对于大视频（>100MB），可能需要先上传到 OSS，然后异步处理
 
 **错误处理**:
 - FFmpeg 提取失败：返回错误信息
-- 文件下载失败：返回网络错误
-- 上传失败：返回 Blob 错误
+- OSS 文件下载失败：返回网络错误或 OSS 错误
+- OSS 上传失败：返回 OSS 错误
 
 ---
 
 ### 2. 客户端直传 (Client Upload)
 
-#### 1.1 安装依赖
+#### 2.1 安装依赖
 
 ```bash
-npm install @vercel/blob
+# 前端：Browser.js SDK
+npm install ali-oss
+
+# 后端：Node.js SDK（如果需要在服务端操作 OSS）
+npm install ali-oss
 ```
 
-#### 1.2 创建 Client Upload Handler API
+#### 2.2 OSS 配置
 
-**文件**: `api/blob-upload-handler.ts`
+**OSS 基本信息**:
+- **Bucket 名称**: `creatabuk`
+- **Region**: `oss-cn-hongkong`
+- **Endpoint**: `https://oss-cn-hongkong.aliyuncs.com`
+- **访问凭证**: AccessKey ID 和 AccessKey Secret（**注意**: 生产环境建议使用 STS 临时凭证）
 
-**依据**: [Vercel Blob Client Upload 文档](https://vercel.com/docs/storage/vercel-blob/client-upload)
+**CORS 配置**（必需）:
+在 OSS 控制台配置跨域规则：
+- **允许的来源 (Origin)**: `https://your-domain.com`, `http://localhost:3000`（开发环境）
+- **允许的方法 (Methods)**: `PUT`, `POST`, `GET`, `HEAD`
+- **允许的 Headers**: `Content-Type`, `x-oss-*`
+- **暴露的 Headers**: `ETag`, `x-oss-request-id`
+- **缓存时间**: 3600 秒
 
-**关键点**:
-- 使用 `handleUpload` 处理 token 生成
-- `onBeforeGenerateToken`: 限制允许的音频文件类型
-- `onUploadCompleted`: 可选，本地开发时不工作（需要 ngrok）
+#### 2.3 前端上传代码
 
-**注意**: 本方案**不依赖** `onUploadCompleted` webhook，前端拿到 `url` 后显式调用后端。
+**文件**: `services/ossUploadService.ts`
 
-#### 1.3 前端上传代码
+使用 `ali-oss` Browser.js SDK 的 `put()` 方法进行客户端直传。
 
-**文件**: `services/blobUploadService.ts`
+**OSS 客户端初始化**:
+```typescript
+import OSS from 'ali-oss';
 
-使用 `@vercel/blob/client` 的 `upload()` 函数，`handleUploadUrl` 指向 `/api/blob-upload-handler`。
+const client = new OSS({
+  region: "oss-cn-hongkong",
+  authorizationV4: true,
+  accessKeyId: process.env.VITE_OSS_ACCESS_KEY_ID, // 注意：生产环境应使用 STS
+  accessKeySecret: process.env.VITE_OSS_ACCESS_KEY_SECRET, // 注意：生产环境应使用 STS
+  bucket: "creatabuk",
+  timeout: 600000, // 10 分钟超时
+});
+```
 
-**流程**:
-1. 前端调用 `upload(file.name, file, { handleUploadUrl: '/api/blob-upload-handler' })`
-2. 获得 `blob.url`
-3. 前端显式调用 `POST /api/transcribe-submit`，传递 `file_url`
+**上传流程**:
+1. 前端创建 OSS 客户端（使用 AccessKey 或 STS Token）
+2. 调用 `client.put(objectName, file)` 上传文件
+3. 获得 `result.url`（OSS URL，格式：`https://creatabuk.oss-cn-hongkong.aliyuncs.com/...`）
+4. 前端显式调用 `POST /api/transcribe-submit`，传递 `file_url`
+
+**安全建议**:
+- **开发环境**: 可以使用 AccessKey（但不要提交到 Git）
+- **生产环境**: **强烈建议使用 STS 临时凭证**，避免长期 AccessKey 暴露在浏览器中
+- **STS 方案**: 后端提供 `/api/oss-sts` 接口，返回临时凭证（AccessKeyId、AccessKeySecret、SecurityToken、Expiration）
+
+#### 2.4 后端 OSS 客户端（用于视频音频提取）
+
+**文件**: `api/utils/ossClient.ts`
+
+后端使用 OSS Node.js SDK 进行文件下载和上传操作。
+
+**OSS 客户端初始化**:
+```typescript
+import OSS from 'ali-oss';
+
+const createOSSClient = async () => {
+  return new OSS({
+    region: "oss-cn-hongkong",
+    authorizationV4: true,
+    accessKeyId: process.env.OSS_ACCESS_KEY_ID,
+    accessKeySecret: process.env.OSS_ACCESS_KEY_SECRET,
+    bucket: "creatabuk",
+    timeout: 600000,
+  });
+};
+```
+
+**使用场景**:
+- 从 OSS 下载视频文件（`extract-audio.ts`）
+- 上传提取的音频到 OSS（`extract-audio.ts`）
 
 ---
 
@@ -556,11 +724,21 @@ const pollTranscriptionTask = async (taskId: string): Promise<string> => {
 # DashScope API Key（用于 ASR 和 Qwen-max）
 DASHSCOPE_API_KEY=sk-xxxxxxxxxxxxx
 
-# Vercel Blob Token（在 Vercel 项目设置中自动生成）
-BLOB_READ_WRITE_TOKEN=vercel_blob_xxxxxxxxxxxxx
+# 阿里云 OSS 配置（后端使用）
+OSS_ACCESS_KEY_ID=your_oss_access_key_id
+OSS_ACCESS_KEY_SECRET=your_oss_access_key_secret
+OSS_BUCKET_NAME=creatabuk
+OSS_REGION=oss-cn-hongkong
+OSS_ENDPOINT=https://oss-cn-hongkong.aliyuncs.com
 
 # 前端使用的 API Key（可选，如果前端需要直接调用 DashScope）
 VITE_DASHSCOPE_API_KEY=sk-xxxxxxxxxxxxx
+
+# 前端 OSS 配置（开发环境，生产环境建议使用 STS）
+VITE_OSS_ACCESS_KEY_ID=your_oss_access_key_id
+VITE_OSS_ACCESS_KEY_SECRET=your_oss_access_key_secret
+VITE_OSS_BUCKET_NAME=creatabuk
+VITE_OSS_REGION=oss-cn-hongkong
 ```
 
 ### 本地开发配置
@@ -569,11 +747,26 @@ VITE_DASHSCOPE_API_KEY=sk-xxxxxxxxxxxxx
 
 ```bash
 DASHSCOPE_API_KEY=your_dashscope_api_key
-BLOB_READ_WRITE_TOKEN=your_blob_token
+
+# OSS 配置
+OSS_ACCESS_KEY_ID=your_oss_access_key_id
+OSS_ACCESS_KEY_SECRET=your_oss_access_key_secret
+OSS_BUCKET_NAME=creatabuk
+OSS_REGION=oss-cn-hongkong
+OSS_ENDPOINT=https://oss-cn-hongkong.aliyuncs.com
+
 VITE_DASHSCOPE_API_KEY=your_dashscope_api_key
+VITE_OSS_ACCESS_KEY_ID=your_oss_access_key_id
+VITE_OSS_ACCESS_KEY_SECRET=your_oss_access_key_secret
+VITE_OSS_BUCKET_NAME=creatabuk
+VITE_OSS_REGION=oss-cn-hongkong
 ```
 
-**注意**: 本方案不依赖 `onUploadCompleted` webhook，本地开发时不需要 ngrok。
+**安全注意事项**:
+- ⚠️ **AccessKey 安全**: AccessKey 和 AccessKeySecret 是长期有效的凭证，一旦泄露可能导致 OSS 资源被恶意访问
+- ✅ **生产环境建议**: 使用 STS 临时凭证，通过后端 API `/api/oss-sts` 返回临时凭证（有效期通常 1-12 小时）
+- ✅ **环境变量保护**: 确保 `.env.local` 已添加到 `.gitignore`，不要提交到 Git
+- ✅ **CORS 配置**: 必须在 OSS 控制台配置 CORS 规则，否则浏览器无法上传文件
 
 ---
 
@@ -585,7 +778,9 @@ VITE_DASHSCOPE_API_KEY=your_dashscope_api_key
 |------|------|----------|
 | `413 FUNCTION_PAYLOAD_TOO_LARGE` | 请求体超过 4.5MB | 使用客户端直传，不要通过 Function 上传文件 |
 | `504 FUNCTION_INVOCATION_TIMEOUT` | Function 执行超时 | 确保查询状态和生成纪要分离，不要在同一个 Function 中执行 |
-| `Blob upload failed` | Blob Token 无效 | 检查 `BLOB_READ_WRITE_TOKEN` 环境变量 |
+| `OSS upload failed` | OSS 上传失败 | 检查 AccessKey 配置、CORS 设置、网络连接 |
+| `CORS error` | 跨域请求被阻止 | 在 OSS 控制台配置 CORS 规则 |
+| `AccessDenied` | OSS 访问被拒绝 | 检查 AccessKey 权限、Bucket 权限设置 |
 | `task_id not found` | DashScope API 调用失败 | 检查 `DASHSCOPE_API_KEY` 和网络连接 |
 | `transcription_url download failed` | JSON 文件下载失败 | 检查网络连接，重试下载 |
 | `Polling timeout` | 轮询超时（>6分钟） | 增加 `maxAttempts` 或检查任务状态 |
@@ -650,15 +845,20 @@ VITE_DASHSCOPE_API_KEY=your_dashscope_api_key
 ## 安全考虑
 
 1. **文件类型验证**: 
-   - 音频文件：在 `onBeforeGenerateToken` 中限制允许的音频文件类型
-   - 视频文件：限制允许的视频文件类型（MP4、MOV、AVI 等）
+   - 音频文件：前端和后端都进行文件类型检查（MP3、WAV、M4A 等）
+   - 视频文件：前端和后端都进行文件类型检查（MP4、MOV、AVI 等）
+   - OSS 上传时使用 `Content-Type` 头指定正确的 MIME 类型
 2. **文件大小限制**: 
    - 音频文件：前端和后端都进行大小检查（建议最大 2GB）
    - 视频文件：前端和后端都进行大小检查（建议最大 100MB，避免 Function 超时）
 3. **用户认证**: 在生产环境中添加用户认证逻辑（可选）
-4. **API Key 保护**: 永远不要在前端代码中暴露 API Key
-5. **Blob 访问控制**: 根据需求设置 `access: 'public'` 或 `'private'`
+4. **API Key 保护**: 永远不要在前端代码中暴露长期 AccessKey
+5. **OSS 访问控制**: 
+   - **推荐**: 使用 STS 临时凭证，避免长期 AccessKey 暴露在浏览器中
+   - **Bucket 权限**: 根据需求设置 Bucket 读写权限（公共读、私有等）
+   - **文件路径**: 使用随机文件名或 UUID，避免文件名冲突和路径遍历攻击
 6. **FFmpeg 安全**: 限制 FFmpeg 命令参数，防止命令注入攻击
+7. **CORS 配置**: 在 OSS 控制台严格配置 CORS 规则，只允许信任的域名
 
 ---
 
@@ -693,7 +893,11 @@ VITE_DASHSCOPE_API_KEY=your_dashscope_api_key
 
 ## 参考文档
 
-- [Vercel Blob Client Upload](https://vercel.com/docs/storage/vercel-blob/client-upload)
+- [阿里云 OSS Browser.js SDK](https://help.aliyun.com/zh/oss/developer-reference/upload-objects-17/) - 浏览器端上传文档
+- [阿里云 OSS Node.js SDK](https://help.aliyun.com/zh/oss/developer-reference/node-js) - 服务端操作文档
+- [Web端直传实践](https://help.aliyun.com/zh/oss/user-guide/client-direct-transmission/) - 客户端直传最佳实践
+- [服务端签名直传](https://help.aliyun.com/zh/oss/user-guide/client-direct-transmission/) - STS 临时凭证方案
+- [OSS CORS 配置](https://help.aliyun.com/zh/oss/user-guide/set-bucket-cors) - 跨域资源共享配置
 - [Vercel Functions Limits](https://vercel.com/docs/functions/limitations)
 - [FFmpeg on Vercel](https://github.com/vercel-labs/ffmpeg-on-vercel) - Vercel 官方 FFmpeg 示例
 - [ffmpeg-static](https://www.npmjs.com/package/ffmpeg-static) - FFmpeg 二进制文件
@@ -713,3 +917,9 @@ VITE_DASHSCOPE_API_KEY=your_dashscope_api_key
   - 使用 FFmpeg 提取音频轨道
   - 提取后的音频按现有流程处理
   - 支持 1 小时左右的视频文件
+- **2025-01-XX**: 迁移存储方案从 Vercel Blob 到阿里云 OSS
+  - 前端使用 `ali-oss` Browser.js SDK 进行客户端直传
+  - 后端使用 `ali-oss` Node.js SDK 进行文件下载和上传
+  - OSS 配置：Bucket `creatabuk`，Region `oss-cn-hongkong`
+  - **安全建议**: 生产环境使用 STS 临时凭证，避免长期 AccessKey 暴露
+  - **必需配置**: OSS CORS 规则配置，允许浏览器跨域上传

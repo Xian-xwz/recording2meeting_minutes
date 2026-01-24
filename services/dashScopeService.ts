@@ -17,7 +17,7 @@ const TEXT_MODEL = "qwen-max"; // 文本生成模型（用于生成会议纪要�
 // 文件大小限制（字节）
 // 短音频：使用 MultiModalConversation API（Base64，≤10MB Base64 编码后）
 const MAX_SHORT_AUDIO_SIZE = 7 * 1024 * 1024; // 7MB（Base64 编码后约 10MB）
-// 长音频：使用异步任务 API + Vercel Blob（DashScope 支持最大 2GB，时长 12 小时以内）
+// 长音频：使用异步任务 API + 阿里云 OSS（DashScope 支持最大 2GB，时长 12 小时以内）
 const MAX_AUDIO_SIZE = 2 * 1024 * 1024 * 1024; // 2GB（与 DashScope 限制对齐）
 
 // 获取 API Key（现在主要用于生成会议纪要，音频转录通过后端）
@@ -139,10 +139,10 @@ export const submitTranscriptionTask = async (
 
 /**
  * 长音频转录（通过 Client Upload + 异步任务）
- * 适用于：>7MB 的音频文件（支持最大 500MB）
+ * 适用于：>7MB 的音频文件（支持最大 2GB）
  * 
- * 注意: 此函数需要先调用 uploadAudioToBlob 上传文件
- * 建议使用新的工作流: uploadAudioToBlob -> submitTranscriptionTask -> pollTranscriptionTask
+ * 注意: 此函数需要先调用 uploadFileToOSS 上传文件
+ * 建议使用新的工作流: uploadFileToOSS -> submitTranscriptionTask -> pollTranscriptionTask
  */
 export const transcribeLongAudio = async (audioFile: File, language: Language): Promise<string> => {
   try {
@@ -151,11 +151,11 @@ export const transcribeLongAudio = async (audioFile: File, language: Language): 
       throw new Error(`文件过大，最大支持 ${MAX_AUDIO_SIZE / 1024 / 1024 / 1024}GB（2GB）的文件。`);
     }
 
-    // 导入 blobUploadService（动态导入避免循环依赖）
-    const { uploadAudioToBlob } = await import('./blobUploadService');
+    // 导入 OSS 上传服务（动态导入避免循环依赖）
+    const { uploadFileToOSS } = await import('./ossUploadService');
     
-    // 步骤 1: 客户端直传到 Blob
-    const { url } = await uploadAudioToBlob(audioFile);
+    // 步骤 1: 客户端直传到 OSS
+    const { url } = await uploadFileToOSS(audioFile);
     
     // 步骤 2: 提交转录任务
     const taskId = await submitTranscriptionTask(url, language);
@@ -225,7 +225,7 @@ export const pollTranscriptionTask = async (
  * 适用于：视频文件（MP4、MOV、AVI 等）
  * 
  * @param videoFile 视频文件
- * @returns 音频文件的 Blob URL
+ * @returns 音频文件的 OSS URL
  */
 export const extractAudioFromVideo = async (videoFile: File): Promise<string> => {
   try {
@@ -235,11 +235,11 @@ export const extractAudioFromVideo = async (videoFile: File): Promise<string> =>
       throw new Error(`视频文件过大，建议使用 ${MAX_VIDEO_SIZE / 1024 / 1024}MB 以下的文件`);
     }
 
-    // 导入 blobUploadService（动态导入避免循环依赖）
-    const { uploadAudioToBlob } = await import('./blobUploadService');
+    // 导入 OSS 上传服务（动态导入避免循环依赖）
+    const { uploadFileToOSS } = await import('./ossUploadService');
     
-    // 步骤 1: 上传视频到 Blob
-    const { url: videoUrl } = await uploadAudioToBlob(videoFile);
+    // 步骤 1: 上传视频到 OSS
+    const { url: videoUrl } = await uploadFileToOSS(videoFile);
     
     // 步骤 2: 调用后端 API 提取音频
     const response = await fetch('/api/extract-audio', {

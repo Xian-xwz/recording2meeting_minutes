@@ -1,8 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "devCommand": "vite --port $PORT",
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/((?!api|@vite|@react-refresh|node_modules|.*\\..*).*)",
       "destination": "/index.html"
     }
   ],

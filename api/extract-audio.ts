@@ -1,16 +1,16 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import ffmpeg from 'fluent-ffmpeg';
 import ffmpegStatic from 'ffmpeg-static';
-import { put } from '@vercel/blob';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { createOSSClient, extractObjectNameFromUrl, generateUniqueObjectName } from './utils/ossClient.js';
 
 /**
  * 从视频中提取音频 API
- * 依据: FFmpeg on Vercel 官方示例
+ * 依据: FFmpeg on Vercel 官方示例 + 阿里云 OSS
  * 
- * 职责: 从视频文件中提取音频轨道，上传到 Blob，返回音频 URL
+ * 职责: 从视频文件中提取音频轨道，上传到 OSS，返回音频 URL
  * 
  * 请求: POST /api/extract-audio
  * Body: { video_url: string }
@@ -52,15 +52,18 @@ export default async function handler(
     videoPath = path.join(tmpDir, `video-${timestamp}.mp4`);
     audioPath = path.join(tmpDir, `audio-${timestamp}.mp3`);
 
-    // 步骤 1: 从 Blob 下载视频文件
-    const videoResponse = await fetch(video_url);
+    // 步骤 1: 从 OSS 下载视频文件
+    const ossClient = createOSSClient();
+    const objectName = extractObjectNameFromUrl(video_url);
     
-    if (!videoResponse.ok) {
-      throw new Error(`下载视频失败: ${videoResponse.status}`);
+    // 使用 OSS SDK 下载文件
+    const result = await ossClient.get(objectName);
+    if (!result.content) {
+      throw new Error('从 OSS 下载视频失败：文件内容为空');
     }
-
-    const videoBuffer = await videoResponse.arrayBuffer();
-    fs.writeFileSync(videoPath, Buffer.from(videoBuffer));
+    
+    // 将 Buffer 写入临时文件
+    fs.writeFileSync(videoPath, result.content);
 
     // 步骤 2: 使用 FFmpeg 提取音频
     // 重要：说话人分离功能仅支持单声道音频，因此需要转换为单声道
@@ -83,10 +86,12 @@ export default async function handler(
     // 步骤 3: 读取提取的音频文件
     const audioBuffer = fs.readFileSync(audioPath);
 
-    // 步骤 4: 上传音频到 Blob
-    const blob = await put(`audio-${timestamp}.mp3`, audioBuffer, {
-      access: 'public',
-      contentType: 'audio/mpeg',
+    // 步骤 4: 上传音频到 OSS
+    const audioObjectName = generateUniqueObjectName('uploads/audio/', 'audio.mp3');
+    const uploadResult = await ossClient.put(audioObjectName, audioBuffer, {
+      mime: 'audio/mpeg',
+      // 如果需要设置元数据
+      // meta: { extractedFrom: objectName },
     });
 
     // 步骤 5: 清理临时文件
@@ -102,7 +107,7 @@ export default async function handler(
     }
 
     return res.status(200).json({
-      audio_url: blob.url,
+      audio_url: uploadResult.url,
       message: '音频提取成功'
     });
 

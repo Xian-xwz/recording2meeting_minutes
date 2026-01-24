@@ -8,11 +8,11 @@ import { LANGUAGES, UI_TRANSLATIONS } from './constants';
 
 interface ConfigStatus {
   dashscopeKey: boolean;
-  blobToken: boolean;
+  ossConfig: boolean;
   message: string;
   details: {
     dashscopeKey: string;
-    blobToken: string;
+    ossConfig: string;
   };
   loading: boolean;
 }
@@ -29,11 +29,11 @@ const App: React.FC = () => {
 
   const [configStatus, setConfigStatus] = useState<ConfigStatus>({
     dashscopeKey: false,
-    blobToken: false,
+    ossConfig: false,
     message: '正在检查配置...',
     details: {
       dashscopeKey: '',
-      blobToken: ''
+      ossConfig: ''
     },
     loading: true
   });
@@ -49,11 +49,11 @@ const App: React.FC = () => {
         
         setConfigStatus({
           dashscopeKey: data.dashscopeKey || false,
-          blobToken: data.blobToken || false,
+          ossConfig: data.ossConfig || false,
           message: data.message || '配置检查完成',
           details: data.details || {
             dashscopeKey: '',
-            blobToken: ''
+            ossConfig: ''
           },
           loading: false
         });
@@ -61,11 +61,11 @@ const App: React.FC = () => {
         console.error('检查配置失败:', error);
         setConfigStatus({
           dashscopeKey: false,
-          blobToken: false,
+          ossConfig: false,
           message: `检查配置失败: ${error.message || '未知错误'}`,
           details: {
             dashscopeKey: '检查失败',
-            blobToken: '检查失败'
+            ossConfig: '检查失败'
           },
           loading: false
         });
@@ -177,14 +177,14 @@ const App: React.FC = () => {
             {/* 配置状态提示 */}
             {!configStatus.loading && (
               <div className={`max-w-2xl w-full mx-auto mb-4 p-4 rounded-lg border ${
-                configStatus.dashscopeKey && configStatus.blobToken
+                configStatus.dashscopeKey && configStatus.ossConfig
                   ? 'bg-green-50 border-green-200'
                   : configStatus.dashscopeKey
                   ? 'bg-yellow-50 border-yellow-200'
                   : 'bg-red-50 border-red-200'
               }`}>
                 <div className="flex items-start gap-3">
-                  {configStatus.dashscopeKey && configStatus.blobToken ? (
+                  {configStatus.dashscopeKey && configStatus.ossConfig ? (
                     <CheckCircle2 className="w-5 h-5 text-green-600 mt-0.5 flex-shrink-0" />
                   ) : configStatus.dashscopeKey ? (
                     <AlertCircle className="w-5 h-5 text-yellow-600 mt-0.5 flex-shrink-0" />
@@ -193,7 +193,7 @@ const App: React.FC = () => {
                   )}
                   <div className="flex-1">
                     <div className={`font-medium ${
-                      configStatus.dashscopeKey && configStatus.blobToken
+                      configStatus.dashscopeKey && configStatus.ossConfig
                         ? 'text-green-800'
                         : configStatus.dashscopeKey
                         ? 'text-yellow-800'
@@ -205,8 +205,8 @@ const App: React.FC = () => {
                       <div className={configStatus.dashscopeKey ? 'text-green-700' : 'text-red-700'}>
                         {configStatus.details.dashscopeKey}
                       </div>
-                      <div className={configStatus.blobToken ? 'text-green-700' : 'text-yellow-700'}>
-                        {configStatus.details.blobToken}
+                      <div className={configStatus.ossConfig ? 'text-green-700' : 'text-yellow-700'}>
+                        {configStatus.details.ossConfig}
                       </div>
                     </div>
                   </div>
