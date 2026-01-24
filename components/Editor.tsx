@@ -26,9 +26,42 @@ const Editor: React.FC<EditorProps> = ({
     if (isMarkdown && contentEditableRef.current) {
       // Only update if the element is not focused to prevent cursor jumping
       if (document.activeElement !== contentEditableRef.current) {
+        // 解码 HTML 实体：如果 LLM 返回的是转义的 HTML（如 &lt;p&gt;），需要先解码
+        // 根据 OpenAI 官方文档，API 返回的内容不会被转义，但 LLM 模型本身可能会输出转义的 HTML
+        let finalValue = value;
+        
+        // 检查是否包含转义的 HTML 标签（如 &lt;p&gt; 而不是 <p>）
+        // 如果包含转义字符，且转义标签的数量明显多于实际 HTML 标签，说明主要是转义的 HTML
+        const escapedTagCount = (value.match(/&lt;[^&]*&gt;/g) || []).length;
+        const actualTagCount = (value.match(/<[^>]*>/g) || []).length;
+        const hasEscapedTags = escapedTagCount > 0 && escapedTagCount > actualTagCount;
+        
+        if (hasEscapedTags) {
+          // 使用浏览器内置的 HTML 实体解码方法（最可靠）
+          // 创建一个临时的 div 元素，将转义的 HTML 作为文本内容设置，然后读取其 innerHTML
+          const tempDiv = document.createElement('div');
+          tempDiv.textContent = value; // 将转义的 HTML 作为文本，浏览器会自动解码实体
+          // 但这样会丢失 HTML 结构，所以我们需要另一种方法
+          // 直接使用正则表达式替换（更直接可靠）
+          finalValue = value
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;/g, "'")
+            .replace(/&#x27;/g, "'") // 十六进制格式的单引号
+            .replace(/&amp;/g, '&'); // &amp; 必须在最后，避免重复替换
+          
+          console.log('检测到转义的 HTML，已解码', {
+            原始长度: value.length,
+            解码后长度: finalValue.length,
+            转义标签数: escapedTagCount,
+            实际标签数: actualTagCount
+          });
+        }
+        
         // Use a simple check to avoid unnecessary re-renders if content is same
-        if (contentEditableRef.current.innerHTML !== value) {
-          contentEditableRef.current.innerHTML = value;
+        if (contentEditableRef.current.innerHTML !== finalValue) {
+          contentEditableRef.current.innerHTML = finalValue;
         }
       }
     }
