@@ -159,7 +159,7 @@ BLOB_READ_WRITE_TOKEN=vercel_blob_rw_xxxxxxxxxxxxx
    - 打开开发者工具（F12）
    - 查看 Network 标签
    - 应该看到：
-     - `POST /api/blob-upload-handler` - 上传 token 生成
+     - OSS 上传请求（直接到阿里云 OSS）
      - `POST /api/transcribe-submit` - 提交任务
      - `GET /api/transcribe-status?task_id=xxx` - 轮询状态（多次）
 
@@ -202,12 +202,12 @@ BLOB_READ_WRITE_TOKEN=vercel_blob_rw_xxxxxxxxxxxxx
 可以直接测试 API 端点：
 
 ```bash
-# 测试短音频转录（需要准备 Base64 编码的音频）
-curl -X POST http://localhost:3000/api/transcribe \
+# 测试提交转录任务（需要先上传文件到 OSS 获得 file_url）
+curl -X POST http://localhost:3000/api/transcribe-submit \
   -H "Content-Type: application/json" \
-  -d '{"audio_base64":"...", "language":"zh-CN"}'
+  -d '{"file_url":"https://creatabuk.oss-cn-hongkong.aliyuncs.com/audio.mp3", "language":"zh-CN"}'
 
-# 测试查询状态
+# 测试查询任务状态
 curl http://localhost:3000/api/transcribe-status?task_id=xxx
 ```
 

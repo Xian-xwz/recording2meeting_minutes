@@ -1,23 +1,18 @@
 import { Language } from "../types";
-import { fileToBase64DataUri } from "../utils/fileHelpers";
 import { PROMPTS } from "../constants";
 
 // DashScope API 配置
-const DASHSCOPE_API_URL = "https://dashscope.aliyuncs.com/api/v1/services/audio/asr/multimodal";
 const DASHSCOPE_ASYNC_API_URL = "https://dashscope.aliyuncs.com/api/v1/services/audio/asr/transcription";
 const DASHSCOPE_TASK_API_URL = "https://dashscope.aliyuncs.com/api/v1/tasks";
 // DashScope 文本生成 API（兼容 OpenAI 格式）
 const DASHSCOPE_TEXT_GENERATION_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions";
 
 // 模型配置
-const ASR_MODEL_SHORT = "qwen3-asr-flash"; // 短音频模型（支持 Base64，≤30秒）
-const ASR_MODEL_LONG = "paraformer-v2"; // 长音频模型（异步任务）
+const ASR_MODEL_LONG = "paraformer-v2"; // 异步音频转录模型（支持说话人分离，最长12小时）
 const TEXT_MODEL = "qwen-max"; // 文本生成模型（用于生成会议纪要）
 
 // 文件大小限制（字节）
-// 短音频：使用 MultiModalConversation API（Base64，≤10MB Base64 编码后）
-const MAX_SHORT_AUDIO_SIZE = 7 * 1024 * 1024; // 7MB（Base64 编码后约 10MB）
-// 长音频：使用异步任务 API + 阿里云 OSS（DashScope 支持最大 2GB，时长 12 小时以内）
+// 所有音频统一使用异步任务 API + 阿里云 OSS（DashScope 支持最大 2GB，时长 12 小时以内）
 const MAX_AUDIO_SIZE = 2 * 1024 * 1024 * 1024; // 2GB（与 DashScope 限制对齐）
 
 // 获取 API Key（现在主要用于生成会议纪要，音频转录通过后端）
@@ -44,62 +39,10 @@ const getLanguageCode = (language: Language): string => {
 };
 
 /**
- * 短音频转录（通过后端 API 代理，使用 Base64）
- * 适用于：≤7MB 的音频文件
- */
-export const transcribeShortAudio = async (audioFile: File, language: Language): Promise<string> => {
-  try {
-    // 检查文件大小
-    if (audioFile.size > MAX_SHORT_AUDIO_SIZE) {
-      throw new Error(`文件过大，短音频模式仅支持 ${MAX_SHORT_AUDIO_SIZE / 1024 / 1024}MB 以下的文件。`);
-    }
-
-    // 将文件转换为 Base64
-    const audioDataUri = await fileToBase64DataUri(audioFile);
-    // 提取 Base64 数据（去掉 data URI 前缀）
-    const base64Data = audioDataUri.includes(',') 
-      ? audioDataUri.split(',')[1] 
-      : audioDataUri;
-
-    // 通过后端 API 调用（避免 CORS 问题）
-    const response = await fetch('/api/transcribe', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        audioData: base64Data,
-        mimeType: audioFile.type,
-        fileName: audioFile.name,
-        language: getLanguageCode(language),
-        isShort: true // 标记为短音频
-      })
-    });
-
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.message || `后端 API 请求失败: ${response.status}`);
-    }
-
-    const data = await response.json();
-    
-    if (!data.transcript) {
-      throw new Error("未生成转录文本，请检查音频文件格式。");
-    }
-
-    return data.transcript;
-
-  } catch (error: any) {
-    console.error("DashScope 短音频转录错误:", error);
-    throw error;
-  }
-};
-
-/**
  * 提交转录任务（异步）
- * 适用于：>7MB 的音频文件，使用 Client Upload + 异步任务
+ * 适用于：所有音频文件，统一使用异步任务 API
  * 
- * @param fileUrl Blob URL
+ * @param fileUrl OSS URL 或 Blob URL
  * @param language 语言
  * @returns task_id
  */
@@ -138,11 +81,10 @@ export const submitTranscriptionTask = async (
 };
 
 /**
- * 长音频转录（通过 Client Upload + 异步任务）
- * 适用于：>7MB 的音频文件（支持最大 2GB）
+ * 音频转录（通过 OSS 上传 + 异步任务）
+ * 适用于：所有音频文件（支持最大 2GB，时长 12 小时以内）
  * 
- * 注意: 此函数需要先调用 uploadFileToOSS 上传文件
- * 建议使用新的工作流: uploadFileToOSS -> submitTranscriptionTask -> pollTranscriptionTask
+ * 工作流: uploadFileToOSS -> submitTranscriptionTask -> pollTranscriptionTask
  */
 export const transcribeLongAudio = async (audioFile: File, language: Language): Promise<string> => {
   try {

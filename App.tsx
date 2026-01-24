@@ -110,9 +110,8 @@ const App: React.FC = () => {
         const { transcribeVideo } = await import('./services/dashScopeService');
         transcript = await transcribeVideo(file, state.language);
       } else {
-        // 音频文件：根据文件大小自动选择路径
-        // ≤7MB: 使用短音频 API（同步）
-        // >7MB: 使用 Client Upload + 异步轮询
+        // 音频文件：统一使用异步任务 API
+        // 所有音频都通过 OSS 上传 + 异步轮询流程处理
         transcript = await transcribeAudio(file, state.language);
       }
       

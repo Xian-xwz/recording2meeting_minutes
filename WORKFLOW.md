@@ -673,12 +673,10 @@ const pollTranscriptionTask = async (taskId: string): Promise<string> => {
 
 ## 现有代码迁移策略
 
-### 保留的接口
+### 已移除的接口
 
-- **`api/transcribe.ts`**: 保留，用于 ≤7MB 的短音频
-  - 使用 Base64 或 FormData 提交
-  - 同步返回转录结果
-  - 作为快速通道，适用于小文件
+- **`api/transcribe.ts`**: 已删除（同步 API，不再使用）
+  - 所有音频统一使用异步 API，避免同步调用权限问题
 
 ### 重写的接口
 
@@ -707,10 +705,9 @@ const pollTranscriptionTask = async (taskId: string): Promise<string> => {
 
 ### 前端逻辑
 
-- **音频文件 ≤7MB**: 走 `api/transcribe.ts`（同步，快速）
-- **音频文件 >7MB**: 走新流程（Client Upload → `transcribe-submit` → 轮询 → `generate-minutes`）
+- **所有音频文件**: 统一走异步流程（OSS Upload → `transcribe-submit` → 轮询 → `generate-minutes`）
 - **视频文件**: 
-  1. Client Upload 视频到 Blob → 获得 `video_url`
+  1. OSS Upload 视频到 OSS → 获得 `video_url`
   2. 调用 `api/extract-audio` → 获得 `audio_url`
   3. 从 `audio_url` 开始，按音频文件流程处理（`transcribe-submit` → 轮询 → `generate-minutes`）
 
@@ -834,7 +831,7 @@ VITE_OSS_REGION=oss-cn-hongkong
 
 ## 性能优化建议
 
-1. **轮询间隔**: 根据任务大小动态调整（短音频 2 秒，长音频 3-5 秒）
+1. **轮询间隔**: 固定 3 秒，适用于所有音频文件
 2. **超时设置**: 根据音频时长设置合理的 `maxAttempts`
 3. **错误重试**: 实现指数退避重试机制（仅针对网络错误）
 4. **进度显示**: 使用 Loading 动画和状态提示

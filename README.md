@@ -65,11 +65,11 @@ View your app in AI Studio: https://ai.studio/apps/drive/1WYsT6P6fxdH9anJT7wzya5
 ## 功能说明
 
 - **音频转录**：使用 DashScope 模型
-  - **短音频**（≤7MB）：使用 `qwen3-asr-flash` 模型，同步返回，快速响应
-  - **长音频**（>7MB，最大 2GB，时长 12 小时以内）：使用 `paraformer-v2` 异步任务 API
-    - **客户端直传**：浏览器直接将文件上传到 Vercel Blob（绕过 4.5MB 限制）
+  - **所有音频**（最大 2GB，时长 12 小时以内）：统一使用 `paraformer-v2` 异步任务 API
+    - **客户端直传**：浏览器直接将文件上传到阿里云 OSS（绕过 4.5MB 限制）
     - 提交异步转录任务，立即返回 `task_id`
     - 前端轮询任务状态（每 3 秒，最多 20 分钟），直到完成
+    - 支持说话人分离功能（自动区分不同说话人）
     - 支持 1 小时以上的长录音（处理速度数百倍加速）
 
 - **视频处理**：支持视频文件上传并提取音频
@@ -82,34 +82,31 @@ View your app in AI Studio: https://ai.studio/apps/drive/1WYsT6P6fxdH9anJT7wzya5
 - **会议纪要生成**：使用 DashScope Qwen-Max 模型（通过 `openai` npm 包），将转录文本转换为结构化的 HTML 格式会议纪要
   - 查询状态和生成纪要分离为独立 API，避免超时风险
 
-## 配置 Vercel Blob Storage（长音频必需）
+## 配置阿里云 OSS（必需）
 
-要支持长音频转录（>7MB），需要配置 Vercel Blob Storage：
+所有音频文件都需要通过阿里云 OSS 上传，需要配置 OSS：
 
-1. **在 Vercel 项目中启用 Blob Storage**：
-   - 进入 Vercel 项目设置
-   - 找到 "Storage" 部分
-   - 启用 "Blob Storage"
+1. **在 Vercel 项目设置中添加环境变量**：
+   - 前端变量（`VITE_*` 前缀）：`VITE_OSS_ACCESS_KEY_ID`、`VITE_OSS_ACCESS_KEY_SECRET`、`VITE_OSS_BUCKET_NAME`、`VITE_OSS_REGION`
+   - 后端变量（无 `VITE_` 前缀）：`OSS_ACCESS_KEY_ID`、`OSS_ACCESS_KEY_SECRET`、`OSS_BUCKET_NAME`、`OSS_REGION`
 
-2. **添加环境变量**：
-   - `BLOB_READ_WRITE_TOKEN`：Vercel 会自动生成，在项目设置中查看
+2. **在阿里云 OSS 控制台配置 CORS**：
+   - 允许的来源：你的域名和 `http://localhost:3000`（开发环境）
+   - 允许的方法：`PUT`、`POST`、`GET`、`HEAD`、`DELETE`
+   - 允许的 Headers：`*` 或 `Content-Type`、`x-oss-*`
 
-3. **本地开发**：
-   - 如果使用 `vercel dev`，会自动使用 Vercel 的 Blob Storage
-   - 如果使用 `npm run dev`，需要在 `.env.local` 中添加 `BLOB_READ_WRITE_TOKEN`
-   - **注意**：本方案使用客户端直传，不依赖 `onUploadCompleted` webhook，本地开发时不需要 ngrok
+3. **安全建议**：
+   - 生产环境建议使用 STS 临时凭证，避免长期 AccessKey 暴露
 
 ## 技术架构
 
 ### 工作流程
 
 1. **文件上传**：
-   - 小文件（≤7MB）：Base64 编码，通过 `/api/transcribe` 同步返回
-   - 大文件（>7MB）：客户端直传到 Vercel Blob，获得 `file_url`
+   - 所有文件：客户端直传到阿里云 OSS，获得 `file_url`
 
 2. **转录任务**：
-   - 小文件：直接调用 DashScope API，同步返回转录结果
-   - 大文件：提交异步任务到 `/api/transcribe-submit`，立即返回 `task_id`
+   - 所有文件：提交异步任务到 `/api/transcribe-submit`，立即返回 `task_id`
 
 3. **状态轮询**：
    - 前端每 3 秒查询 `/api/transcribe-status?task_id=xxx`
@@ -122,11 +119,10 @@ View your app in AI Studio: https://ai.studio/apps/drive/1WYsT6P6fxdH9anJT7wzya5
 ### API 路由
 
 - `POST /api/extract-audio` - 从视频中提取音频（视频文件）
-- `POST /api/transcribe` - 短音频转录（≤7MB，同步）
-- `POST /api/transcribe-submit` - 提交长音频转录任务（>7MB，异步）
+- `POST /api/transcribe-submit` - 提交音频转录任务（异步，支持所有音频文件）
 - `GET /api/transcribe-status` - 查询转录任务状态
 - `POST /api/generate-minutes` - 生成会议纪要
-- `POST /api/blob-upload-handler` - 客户端直传 token 生成
+- `GET /api/check-config` - 检查配置状态
 
 ### 依赖说明
 
